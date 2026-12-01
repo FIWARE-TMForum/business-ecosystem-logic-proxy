@@ -23,6 +23,8 @@ const config = require('./../../config')
 const utils = require('./../../lib/utils')
 const tmfUtils = require('./../../lib/tmfUtils')
 const equal = require('deep-equal')
+const storeClient = require('./../../lib/store').storeClient
+const logger = require('./../../lib/logger').logger.getLogger('serviceCatalog')
 const { createSpecificationLifecycleFilter } = require('./../../lib/specificationLifecycleFilter')
 
 
@@ -250,10 +252,21 @@ const serviceCatalog = (function() {
         }
     }
 
+    const validateService = function(req, callback) {
+        const isUpdate = req.method === 'PATCH'
+        // PATCH replaces supplied collections and preserves omitted fields.
+        // Keep the stored id even when the caller supplies a different one.
+        const service = isUpdate
+            ? Object.assign({}, req.prevBody, req.parsedBody, { id: req.prevBody.id })
+            : req.parsedBody
+
+        storeClient.validateService(isUpdate ? 'update' : 'create', service, req.user, callback)
+    }
+
     const validators = {
         GET: [validateRetrieving, lifecycleFilter.prepare],
-        POST: [utils.validateLoggedIn, parseBody, validateOwnerSellerPost, validateFields],
-        PATCH: [utils.validateLoggedIn, parseBody, getPrevVersion, validateUpdate, validateOwnerSeller, validateFields],
+        POST: [utils.validateLoggedIn, parseBody, validateOwnerSellerPost, validateFields, validateService],
+        PATCH: [utils.validateLoggedIn, parseBody, getPrevVersion, validateUpdate, validateOwnerSeller, validateFields, validateService],
         PUT: [utils.methodNotAllowed],
         DELETE: [utils.methodNotAllowed]
     };
@@ -269,7 +282,22 @@ const serviceCatalog = (function() {
     };
 
     const executePostValidation = function(response, callback) {
-        callback(null);
+        const path = (response.apiUrl || '').split('?')[0];
+        const collection = path.endsWith('/serviceSpecification');
+        const item = /\/serviceSpecification\/[^/]+$/.test(path);
+        const action = response.method === 'POST' && collection ? 'post-create'
+            : response.method === 'PATCH' && item ? 'post-update' : null;
+
+        if (!action || response.status < 200 || response.status >= 300 || response.status == null) {
+            return callback(null);
+        }
+
+        storeClient.validateService(action, response.body, response.user, (err) => {
+            if (err) {
+                logger.warn(`The TMForum service specification ${response.body && response.body.id} write succeeded, but charging backend ${action} failed: ${err.message}`);
+            }
+            callback(null);
+        });
     };
 
     const handleAPIError = function(res, callback) {

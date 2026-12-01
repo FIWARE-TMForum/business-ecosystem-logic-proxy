@@ -23,6 +23,8 @@ const tmfUtils = require('./../../lib/tmfUtils')
 const axios = require('axios')
 const config = require('./../../config')
 const equal = require('deep-equal')
+const storeClient = require('./../../lib/store').storeClient
+const logger = require('./../../lib/logger').logger.getLogger('resource')
 const { createSpecificationLifecycleFilter } = require('./../../lib/specificationLifecycleFilter')
 
 
@@ -246,10 +248,21 @@ const resource = (function (){
         }
     };
 
+    const validateResource = function(req, callback) {
+        const isUpdate = req.method === 'PATCH'
+        // PATCH replaces supplied collections and preserves omitted fields.
+        // Keep the stored id even when the caller supplies a different one.
+        const resource = isUpdate
+            ? Object.assign({}, req.prevBody, req.parsedBody, { id: req.prevBody.id })
+            : req.parsedBody
+
+        storeClient.validateResource(isUpdate ? 'update' : 'create', resource, req.user, callback)
+    }
+
     const validators = {
         GET: [validateRetrieving, lifecycleFilter.prepare],
-        POST: [utils.validateLoggedIn, parseBody, validateOwnerSellerPost, validateFields],
-        PATCH: [utils.validateLoggedIn, parseBody, getPrevVersion, validateUpdate, validateOwnerSeller, validateFields],
+        POST: [utils.validateLoggedIn, parseBody, validateOwnerSellerPost, validateFields, validateResource],
+        PATCH: [utils.validateLoggedIn, parseBody, getPrevVersion, validateUpdate, validateOwnerSeller, validateFields, validateResource],
         PUT: [utils.methodNotAllowed],
         DELETE: [utils.methodNotAllowed]
     };
@@ -264,8 +277,23 @@ const resource = (function (){
         async.series(reqValidators, callback);
     };
 
-    var executePostValidation = function(response, callback) {
-        callback(null)
+    const executePostValidation = function(response, callback) {
+        const path = (response.apiUrl || '').split('?')[0];
+        const collection = path.endsWith('/resourceSpecification');
+        const item = /\/resourceSpecification\/[^/]+$/.test(path);
+        const action = response.method === 'POST' && collection ? 'post-create'
+            : response.method === 'PATCH' && item ? 'post-update' : null;
+
+        if (!action || response.status < 200 || response.status >= 300 || response.status == null) {
+            return callback(null);
+        }
+
+        storeClient.validateResource(action, response.body, response.user, (err) => {
+            if (err) {
+                logger.warn(`The TMForum resource specification ${response.body && response.body.id} write succeeded, but charging backend ${action} failed: ${err.message}`);
+            }
+            callback(null);
+        });
     };
     return {
         checkPermissions: checkPermissions,
