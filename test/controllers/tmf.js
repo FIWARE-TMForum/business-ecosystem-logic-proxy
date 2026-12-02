@@ -241,6 +241,25 @@ describe('TMF Controller', function() {
             testApiReturnsError('catalog', done);
         });
 
+        it('should include launch validation codes in the catalog rejection response', function() {
+            const errors = ['missingProfilePicture', 'missingComplianceCredential'];
+            const catalog = {
+                checkPermissions: (req, callback) => callback({
+                    status: 403, message: 'Launch validation failed', launchErrors: errors
+                })
+            };
+            const httpClient = getDefaultHttpClient();
+            const tmf = getTmfInstance(httpClient, catalog);
+            const req = { apiUrl: '/catalog/productOffering/1', method: 'PATCH' };
+            const res = jasmine.createSpyObj('res', ['status', 'json', 'end']);
+
+            tmf.checkPermissions(req, res);
+
+            expect(res.status).toHaveBeenCalledWith(403);
+            expect(res.json).toHaveBeenCalledWith({ error: 'Launch validation failed', errors });
+            expect(httpClient.request).not.toHaveBeenCalled();
+        });
+
         it('should not redirect the request to the actual ordering API when controller rejects it', function(done) {
             testApiReturnsError('ordering', done);
         });

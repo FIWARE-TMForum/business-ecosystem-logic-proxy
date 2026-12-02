@@ -156,7 +156,7 @@ describe('Catalog API', function() {
     const buildComplianceVerifier = function(productSpecId, options) {
         options = options || {};
         const credentialSubject = {
-            id: options.subjectId || productSpecId
+            id: options.subjectId === undefined ? productSpecId : options.subjectId
         };
         if (!options.missingLabel) {
             credentialSubject['gx:labelLevel'] = options.label || 'BL';
@@ -166,7 +166,11 @@ describe('Catalog API', function() {
             type: options.types || ['gx:LabelCredential', 'VerifiableCredential'],
             credentialSubject: credentialSubject
         };
+        if (options.missingSubject) {
+            delete credential.credentialSubject;
+        }
         const payload = options.directCredentialPayload ? credential : {};
+        Object.assign(payload, options.jwtDates);
         if (!options.directCredentialPayload) {
             payload[options.credentialProperty || 'vc'] = credential;
         }
@@ -186,6 +190,9 @@ describe('Catalog API', function() {
                 : options.organizationIdentifier;
         }
         const x509Certificate = jasmine.createSpy('X509Certificate').and.callFake(function() {
+            if (options.invalidCertificate) {
+                throw new Error('Invalid certificate');
+            }
             return {
                 toLegacyObject: function() {
                     return { subject: certificateSubject };
@@ -196,7 +203,7 @@ describe('Catalog API', function() {
         const jwt = {
             decode: jasmine.createSpy('decodeComplianceCredential').and.returnValue(
                 options.decoded === undefined
-                    ? { header: { alg: 'RS256', x5c: [COMPLIANCE_CERTIFICATE] } }
+                    ? { header: { alg: 'RS256', x5c: [COMPLIANCE_CERTIFICATE] }, signature: 'test-signature' }
                     : options.decoded
             ),
             verify: jasmine.createSpy('verifyComplianceCredential')
@@ -1124,6 +1131,24 @@ describe('Catalog API', function() {
             // Call the method
             executeCheckPermissionsTest(body, catalogApi, errorStatus, errorMsg, done);
         };
+
+        it('should return launch errors when creating an offering directly as Launched', function(done) {
+            const body = { ...basicBody, lifecycleStatus: 'Launched' };
+            const catalogApi = mockCatalogAPI(body, productRequestInfoActive);
+            nock(serverUrl).get(productPath).reply(200, { id: 7 });
+
+            const originalFlag = config.launchValidationEnabled;
+            config.launchValidationEnabled = true;
+            catalogApi.checkPermissions({ method: 'POST', apiUrl: offeringPath, user, headers: {}, body: JSON.stringify(body) }, (err) => {
+                config.launchValidationEnabled = originalFlag;
+                expect(err).toEqual({
+                    status: 403,
+                    message: 'The product offering does not meet the requirements to be launched',
+                    launchErrors: ['missingProfilePicture', 'missingComplianceCredential', 'missingSellerOrganization']
+                });
+                done();
+            });
+        });
 
         it('should allow to create an offering with an owned product', function(done) {
             testCreateOffering(
@@ -4078,7 +4103,7 @@ describe('Catalog API', function() {
                 expect(complianceVerifier.jwt.verify).toHaveBeenCalledWith(
                     'signed-compliance-credential',
                     COMPLIANCE_CERTIFICATE_PEM,
-                    { algorithms: ['RS256'] }
+                    jasmine.objectContaining({ algorithms: ['RS256'] })
                 );
                 config.launchValidationEnabled = false;
                 done();
@@ -7497,7 +7522,7 @@ describe('Catalog API', function() {
             offering,
             productSpec,
             organization,
-            expectedResult,
+            expectedErrors,
             done,
             verifierOptions
         ) {
@@ -7524,7 +7549,7 @@ describe('Catalog API', function() {
                 status: jasmine.createSpy('status').and.callFake(function() { return res; }),
                 json: jasmine.createSpy('json').and.callFake(function(body) {
                     expect(res.status).not.toHaveBeenCalled();
-                    expect(body).toEqual({ canBeLaunched: expectedResult });
+                    expect(body).toEqual({ canBeLaunched: expectedErrors.length === 0, errors: expectedErrors });
                     if (verifierOptions.assertVerifier) {
                         verifierOptions.assertVerifier(complianceVerifier);
                     }
@@ -7541,14 +7566,14 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec(),
                 buildOrganization('validated'),
-                true,
+                [],
                 done,
                 {
                     assertVerifier: function(complianceVerifier) {
                         expect(complianceVerifier.jwt.verify).toHaveBeenCalledWith(
                             'signed-compliance-credential',
                             COMPLIANCE_CERTIFICATE_PEM,
-                            { algorithms: ['RS256'] }
+                            jasmine.objectContaining({ algorithms: ['RS256'] })
                         );
                         expect(complianceVerifier.x509Certificate).toHaveBeenCalledWith(
                             COMPLIANCE_CERTIFICATE_PEM
@@ -7564,7 +7589,7 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec(),
                 buildOrganization('validated'),
-                true,
+                [],
                 done,
                 {
                     credentialProperty: 'verifiableCredential',
@@ -7579,7 +7604,7 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec(),
                 buildOrganization('validated'),
-                true,
+                [],
                 done,
                 {
                     directCredentialPayload: true,
@@ -7590,7 +7615,7 @@ describe('Catalog API', function() {
 
         it('should accept an organization without status when the seller is defined in the offering', function(done) {
             var offeringId = 'urn:offering:no-org-status';
-            testLaunchCheck(buildOffering(offeringId), buildProductSpec(), buildOrganization(undefined), true, done);
+            testLaunchCheck(buildOffering(offeringId), buildProductSpec(), buildOrganization(undefined), [], done);
         });
 
         it('should ignore a product specification seller when the offering has no seller', function(done) {
@@ -7603,7 +7628,7 @@ describe('Catalog API', function() {
                 role: 'Seller',
                 '@referredType': 'Organization'
             }];
-            testLaunchCheck(offering, productSpec, buildOrganization('validated'), false, done);
+            testLaunchCheck(offering, productSpec, buildOrganization('validated'), ['missingSellerOrganization'], done);
         });
 
         it('should ignore a seller that is not an organization', function(done) {
@@ -7614,40 +7639,40 @@ describe('Catalog API', function() {
                 role: 'Seller',
                 '@referredType': 'Individual'
             }];
-            testLaunchCheck(offering, buildProductSpec(), buildOrganization('validated'), false, done);
+            testLaunchCheck(offering, buildProductSpec(), buildOrganization('validated'), ['missingSellerOrganization'], done);
         });
 
         it('should return canBeLaunched false when the product specification has no image', function(done) {
             var offeringId = 'urn:offering:no-image';
             const productSpec = buildProductSpec();
             productSpec.attachment = [{ attachmentType: 'application/pdf', url: 'https://example.com/manual.pdf' }];
-            testLaunchCheck(buildOffering(offeringId), productSpec, buildOrganization('validated'), false, done);
+            testLaunchCheck(buildOffering(offeringId), productSpec, buildOrganization('validated'), ['missingProfilePicture'], done);
         });
 
         it('should return canBeLaunched false when the profile picture has no attachment type', function(done) {
             var offeringId = 'urn:offering:image-without-type';
             const productSpec = buildProductSpec();
             delete productSpec.attachment[0].attachmentType;
-            testLaunchCheck(buildOffering(offeringId), productSpec, buildOrganization('validated'), false, done);
+            testLaunchCheck(buildOffering(offeringId), productSpec, buildOrganization('validated'), ['missingProfilePicture'], done);
         });
 
         it('should return canBeLaunched false when the profile picture has no URL', function(done) {
             var offeringId = 'urn:offering:image-without-url';
             const productSpec = buildProductSpec();
             delete productSpec.attachment[0].url;
-            testLaunchCheck(buildOffering(offeringId), productSpec, buildOrganization('validated'), false, done);
+            testLaunchCheck(buildOffering(offeringId), productSpec, buildOrganization('validated'), ['missingProfilePicture'], done);
         });
 
         it('should return canBeLaunched false when the organization has no country', function(done) {
             var offeringId = 'urn:offering:no-country';
             const organization = buildOrganization('validated');
             organization.partyCharacteristic = [{ name: 'country', value: '  ' }];
-            testLaunchCheck(buildOffering(offeringId), buildProductSpec(), organization, false, done);
+            testLaunchCheck(buildOffering(offeringId), buildProductSpec(), organization, ['missingOrganizationCountry'], done);
         });
 
         it('should return canBeLaunched false when the organization is initialized', function(done) {
             var offeringId = 'urn:offering:initialized-org';
-            testLaunchCheck(buildOffering(offeringId), buildProductSpec(), buildOrganization(' Initialized '), false, done);
+            testLaunchCheck(buildOffering(offeringId), buildProductSpec(), buildOrganization(' Initialized '), ['organizationInitialized'], done);
         });
 
         it('should return canBeLaunched false when Compliance:VC is missing', function(done) {
@@ -7656,7 +7681,7 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec({ withoutComplianceCredential: true }),
                 buildOrganization('validated'),
-                false,
+                ['missingComplianceCredential'],
                 done
             );
         });
@@ -7667,7 +7692,7 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec({ additionalToken: 'another-signed-compliance-credential' }),
                 buildOrganization('validated'),
-                false,
+                ['multipleComplianceCredentials'],
                 done
             );
         });
@@ -7678,7 +7703,7 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec(),
                 buildOrganization('validated'),
-                false,
+                ['invalidSignature'],
                 done,
                 { verifyError: 'Invalid signature' }
             );
@@ -7690,9 +7715,9 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec(),
                 buildOrganization('validated'),
-                false,
+                ['missingCertificate'],
                 done,
-                { decoded: { header: { alg: 'RS256' } } }
+                { decoded: { header: { alg: 'RS256' }, signature: 'test-signature' } }
             );
         });
 
@@ -7702,7 +7727,7 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec(),
                 buildOrganization('validated'),
-                false,
+                ['issuerMismatch'],
                 done,
                 { issuer: 'did:elsi:VATES-B00000000' }
             );
@@ -7714,7 +7739,7 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec(),
                 buildOrganization('validated'),
-                false,
+                ['missingIssuer'],
                 done,
                 { missingIssuer: true }
             );
@@ -7726,7 +7751,7 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec(),
                 buildOrganization('validated'),
-                false,
+                ['missingCertificateOrganizationId'],
                 done,
                 { missingOrganizationIdentifier: true }
             );
@@ -7738,7 +7763,7 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec(),
                 buildOrganization('validated'),
-                false,
+                ['productMismatch'],
                 done,
                 { subjectId: 'urn:ngsi-ld:product-specification:other' }
             );
@@ -7750,7 +7775,7 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec(),
                 buildOrganization('validated'),
-                false,
+                ['unsupportedLabelLevel'],
                 done,
                 { label: 'L3' }
             );
@@ -7762,7 +7787,7 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec(),
                 buildOrganization('validated'),
-                false,
+                ['missingLabelLevel'],
                 done,
                 { missingLabel: true }
             );
@@ -7774,10 +7799,66 @@ describe('Catalog API', function() {
                 buildOffering(offeringId),
                 buildProductSpec(),
                 buildOrganization('validated'),
-                false,
+                ['unsupportedCredentialType'],
                 done,
                 { types: ['VerifiableCredential'] }
             );
+        });
+
+        [
+            { name: 'malformed JWT', options: { decoded: null }, errors: ['invalidCredentialFormat'] },
+            { name: 'unreadable X.509 certificate', options: { invalidCertificate: true }, errors: ['invalidCertificate'] },
+            {
+                name: 'missing JWT signature',
+                options: { decoded: { header: { alg: 'RS256', x5c: [COMPLIANCE_CERTIFICATE] }, signature: '' } },
+                errors: ['missingSignature']
+            },
+            {
+                name: 'unsupported signing algorithm',
+                options: { decoded: { header: { alg: 'RS384', x5c: [COMPLIANCE_CERTIFICATE] }, signature: 'test-signature' } },
+                errors: ['unsupportedSignatureAlgorithm']
+            },
+            { name: 'future start date', options: { jwtDates: { nbf: 4102444800 } }, errors: ['tokenNotYetValid'] },
+            { name: 'expired JWT', options: { jwtDates: { exp: 0 } }, errors: ['tokenExpired'] },
+            { name: 'invalid JWT date', options: { jwtDates: { exp: 'unknown' } }, errors: ['invalidCredentialFormat'] },
+            {
+                name: 'missing subject without errors for its dependent fields',
+                options: { missingSubject: true },
+                errors: ['missingCredentialSubject']
+            },
+            {
+                name: 'independent signed claim errors',
+                options: { missingIssuer: true, types: [], subjectId: null, missingLabel: true, jwtDates: { exp: 0 } },
+                errors: ['tokenExpired', 'missingIssuer', 'missingCredentialType', 'missingCredentialProductId', 'missingLabelLevel']
+            }
+        ].forEach(({ name, options, errors }) => {
+            it('should report ' + name, function(done) {
+                testLaunchCheck(buildOffering('launch-check'), buildProductSpec(), buildOrganization(), errors, done, options);
+            });
+        });
+
+        it('should report independent product and seller failures together', function(done) {
+            const product = buildProductSpec({ withoutComplianceCredential: true });
+            product.attachment = [];
+            const seller = buildOrganization('initialized');
+            seller.partyCharacteristic = [];
+            testLaunchCheck(buildOffering('launch-check'), product, seller, [
+                'missingProfilePicture', 'missingComplianceCredential', 'missingOrganizationCountry', 'organizationInitialized'
+            ], done);
+        });
+
+        it('should report duplicate Compliance:VC characteristics as multiple credentials', function(done) {
+            const product = buildProductSpec();
+            product.productSpecCharacteristic.push(product.productSpecCharacteristic[0]);
+            testLaunchCheck(buildOffering('launch-check'), product, buildOrganization(), ['multipleComplianceCredentials'], done);
+        });
+
+        it('should check the seller when the product reference is missing', function(done) {
+            const offering = buildOffering('launch-check');
+            delete offering.productSpecification;
+            testLaunchCheck(offering, buildProductSpec(), buildOrganization('initialized'), [
+                'missingProductSpecificationId', 'organizationInitialized'
+            ], done);
         });
 
         it('should return an error when the offering cannot be retrieved', function(done) {

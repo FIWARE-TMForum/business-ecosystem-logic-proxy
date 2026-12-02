@@ -99,10 +99,13 @@ function tmf() {
 
 	const sendError = function(res, err) {
 		const status = err.status;
-		const errMsg = err.message;
+		const body = { error: err.message };
+		if (Array.isArray(err.launchErrors)) {
+			body.errors = err.launchErrors;
+		}
 
 		res.status(status);
-		res.json({ error: errMsg });
+		res.json(body);
 		res.end();
 	};
 
