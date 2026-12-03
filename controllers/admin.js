@@ -21,6 +21,7 @@ const axios = require('axios')
 const config = require('./../config')
 const tmfUtils = require('./../lib/tmfUtils')
 const utils = require('./../lib/utils')
+const analyticsDashboardsLib = require('./../lib/analyticsDashboards')
 const uuidv4 = require('uuid').v4
 const { indexes } = require('./../lib/indexes')
 
@@ -195,7 +196,9 @@ function admin() {
         }
     }
 
-    const validateAndNormalizeAnalyticsConfig = function(body) {
+    // options.allowLegacy accepts the previous fixed-slot dashboards object,
+    // so configs stored before the dashboards list was introduced still load
+    const validateAndNormalizeAnalyticsConfig = function(body, options) {
         const errors = []
 
         if (body == null || typeof body !== 'object' || Array.isArray(body)) {
@@ -214,22 +217,11 @@ function admin() {
             errors.push('analyticsEnabled is required and must be a boolean')
         }
 
-        if (body.analyticsDashboards == null || typeof body.analyticsDashboards !== 'object' || Array.isArray(body.analyticsDashboards)) {
-            errors.push('analyticsDashboards must be an object')
-        }
-
-        const dashboardKeys = ['businessInsightsNonLear', 'businessInsightsLear', 'usageMonitor']
-        const analyticsDashboards = {}
-        if (body.analyticsDashboards != null && typeof body.analyticsDashboards === 'object' && !Array.isArray(body.analyticsDashboards)) {
-            dashboardKeys.forEach((key) => {
-                const dashboardId = normalizeNonEmptyString(body.analyticsDashboards[key])
-                if (dashboardId == null) {
-                    errors.push(`analyticsDashboards.${key} is required and must be non-empty`)
-                } else {
-                    analyticsDashboards[key] = dashboardId
-                }
-            })
-        }
+        const dashboardsResult = analyticsDashboardsLib.normalizeDashboards(body.analyticsDashboards, {
+            allowLegacy: options != null && options.allowLegacy === true
+        })
+        errors.push(...dashboardsResult.errors)
+        const analyticsDashboards = dashboardsResult.value
 
         if (body.analyticsSuperset == null || typeof body.analyticsSuperset !== 'object' || Array.isArray(body.analyticsSuperset)) {
             errors.push('analyticsSuperset must be an object')
@@ -918,7 +910,7 @@ function admin() {
                 return getAnalyticsConfigResponse()
             }
 
-            const validationResult = validateAndNormalizeAnalyticsConfig(result[0].analytics)
+            const validationResult = validateAndNormalizeAnalyticsConfig(result[0].analytics, { allowLegacy: true })
             if (validationResult.errors.length > 0) {
                 logger.error('Invalid analytics config stored in database: ' + validationResult.errors.join(', '))
                 return getAnalyticsConfigResponse()

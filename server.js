@@ -560,6 +560,11 @@ app.get('/config', async (_, res) => {
 app.get('/stats', stats.getStats)
 app.get('/stats/provider/:organizationId', stats.getProviderStats)
 
+app.get('/analytics/dashboards', authMiddleware.headerAuthentication, authMiddleware.checkOrganizations, authMiddleware.setPartyObj, failIfNotAuthenticated, async (req, res, next) => {
+    await admin.loadAnalyticsConfig()
+    next()
+}, analytics.getDashboardList)
+
 app.post('/analytics/guest-token', authMiddleware.headerAuthentication, authMiddleware.checkOrganizations, authMiddleware.setPartyObj, failIfNotAuthenticated, async (req, res, next) => {
     await admin.loadAnalyticsConfig()
     next()
