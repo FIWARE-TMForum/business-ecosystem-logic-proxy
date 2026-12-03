@@ -31,6 +31,9 @@ const partyClient = require('./../../lib/party').partyClient
 const operatorClient = require('./../../lib/operator').operator
 const searchEngine = require('./../../lib/search').searchEngine
 
+// Valid NGSI-LD ID that matches no entity, used when an external search returns no results
+const EMPTY_SEARCH_ID = 'urn:ngsi-ld:search:no-results'
+
 
 const party = (function() {
     const LIFE_CYCLE = 'lifecycleStatus'
@@ -108,9 +111,11 @@ const party = (function() {
         }).filter((id) => {
             return id != null
         })
-        // Use native ID filtering for matches; id=null is rejected by the API.
-        const filterKey = ids.length > 0 ? 'id' : 'href'
-        const filterValue = ids.length > 0 ? ids.join(',') : 'null'
+        // Use native ID filtering. When there are no matches, use a valid URN that
+        // matches nothing: id=null (or href=null, translated to id=null by some
+        // TMF API versions) is rejected by the context broker.
+        const filterKey = 'id'
+        const filterValue = ids.length > 0 ? ids.join(',') : EMPTY_SEARCH_ID
         const limit = getQueryParam(req, 'limit') != null ? getQueryParam(req, 'limit') : (ids.length > 0 ? String(ids.length) : null)
         const fields = getQueryParam(req, 'fields')
         const query = {

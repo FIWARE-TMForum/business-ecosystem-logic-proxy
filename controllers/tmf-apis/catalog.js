@@ -36,6 +36,9 @@ const url = require('url')
 const utils = require('./../../lib/utils')
 const { parse } = require('path')
 const searchEngine = require('../../lib/search').searchEngine
+
+// Valid NGSI-LD ID that matches no entity, used when an external search returns no results
+const EMPTY_SEARCH_ID = 'urn:ngsi-ld:search:no-results'
 const { createSpecificationLifecycleFilter } = require('./../../lib/specificationLifecycleFilter')
 
 var LIFE_CYCLE = 'lifecycleStatus';
@@ -2443,14 +2446,15 @@ const catalog = (function() {
             const ids = result.map((hit) => {
                 return hit.id
             })
-            // Use native ID filtering for matches; id=null is rejected by the API.
-            const filterKey = ids.length > 0 ? 'id' : 'href'
-            const filterValue = ids.length > 0 ? ids.join(',') : 'null'
+            // Use native ID filtering. When there are no matches, use a valid URN that
+            // matches nothing: id=null (or href=null, translated to id=null by some
+            // TMF API versions) is rejected by the context broker.
+            const filterValue = ids.length > 0 ? ids.join(',') : EMPTY_SEARCH_ID
             const limit = query.limit != null ? query.limit : (ids.length > 0 ? String(ids.length) : null)
-            let newUrl = resourcePath + '?' + filterKey + '=' + filterValue
+            let newUrl = resourcePath + '?id=' + filterValue
 
             req.query = {
-                [filterKey]: filterValue
+                id: filterValue
             }
 
             if (limit != null) {
