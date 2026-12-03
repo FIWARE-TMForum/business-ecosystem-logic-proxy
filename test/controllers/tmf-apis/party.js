@@ -311,9 +311,9 @@ describe('Party API', function() {
                         offset: '24',
                         pageSize: '12'
                     }, false, null);
-                    expect(req.apiUrl).toBe('/party/organization?href=null&limit=12');
+                    expect(req.apiUrl).toBe('/party/organization?id=urn%3Angsi-ld%3Asearch%3Ano-results&limit=12');
                     expect(req.query).toEqual({
-                        href: 'null',
+                        id: 'urn:ngsi-ld:search:no-results',
                         limit: '12'
                     });
                     expect(partyLib.getFilteredPaginationConfig(req)).toBeNull();

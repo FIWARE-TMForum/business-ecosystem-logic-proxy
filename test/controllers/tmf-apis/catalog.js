@@ -479,7 +479,7 @@ describe('Catalog API', function() {
         });
     });
 
-    it('should preserve paging and use href null for empty product offering searches', function(done) {
+    it('should preserve paging and use an empty search ID for empty product offering searches', function(done) {
         const previousSearchUrl = config.searchUrl;
         config.searchUrl = 'http://search.com';
 
@@ -498,13 +498,13 @@ describe('Catalog API', function() {
             expect(searchMethod).toHaveBeenCalledWith('testkey', undefined, {
                 offset: '24', pageSize: '12'
             }, null);
-            expect(req.apiUrl).toBe('/catalog/productOffering?href=null&limit=12');
-            expect(req.query).toEqual({ href: 'null', limit: '12' });
+            expect(req.apiUrl).toBe('/catalog/productOffering?id=urn:ngsi-ld:search:no-results&limit=12');
+            expect(req.query).toEqual({ id: 'urn:ngsi-ld:search:no-results', limit: '12' });
             done();
         });
     });
 
-    it('should rewrite GET catalog keyword searches to href null when there are no search results', function(done) {
+    it('should rewrite GET catalog keyword searches to an empty search ID when there are no search results', function(done) {
         const previousSearchUrl = config.searchUrl;
         config.searchUrl = 'http://search.com';
 
@@ -524,9 +524,9 @@ describe('Catalog API', function() {
             config.searchUrl = previousSearchUrl;
             expect(err).toBeNull();
             expect(searchCatalogMethod).toHaveBeenCalledWith('testkey', {});
-            expect(req.apiUrl).toBe('/catalog/catalog?href=null');
+            expect(req.apiUrl).toBe('/catalog/catalog?id=urn:ngsi-ld:search:no-results');
             expect(req.query).toEqual({
-                href: 'null'
+                id: 'urn:ngsi-ld:search:no-results'
             });
             done();
         });
