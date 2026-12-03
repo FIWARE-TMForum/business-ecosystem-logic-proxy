@@ -20,12 +20,11 @@
 const axios = require('axios')
 const config = require('../config')
 const utils = require('../lib/utils')
+const analyticsDashboards = require('../lib/analyticsDashboards')
 
 const logger = require('./../lib/logger').logger.getLogger('Analytics')
 
 function analytics() {
-    const VALID_TABS = ['businessInsights', 'usageMonitor']
-
     const normalizeNonEmptyString = function(value) {
         if (typeof value !== 'string') {
             return null
@@ -33,6 +32,23 @@ function analytics() {
 
         const normalized = value.trim()
         return normalized.length > 0 ? normalized : null
+    }
+
+    const getDashboards = function() {
+        return Array.isArray(config.analyticsDashboards) ? config.analyticsDashboards : []
+    }
+
+    // A user can access a dashboard if it is open to all users or if the
+    // user has any of its roles. Role keys are resolved through config.roles
+    const canAccessDashboard = function(user, dashboard) {
+        return dashboard.roles.some((roleKey) => {
+            if (roleKey === analyticsDashboards.ROLE_ALL) {
+                return true
+            }
+
+            const roleName = config.roles[roleKey]
+            return typeof roleName === 'string' && roleName.length > 0 && utils.hasRole(user, roleName)
+        })
     }
 
     const makeSupersetRequest = async function(method, path, data, headers) {
@@ -81,35 +97,28 @@ function analytics() {
             }
         }
 
-        const tab = normalizeNonEmptyString(body.tab)
-
-        if (!tab || VALID_TABS.indexOf(tab) < 0) {
-            return {
-                status: 400,
-                error: 'A valid tab is required'
-            }
-        }
-
-        if (tab === 'usageMonitor' && !utils.hasRole(req.user, config.roles.admin)) {
-            return {
-                status: 403,
-                error: 'You are not authorized to access Usage Monitor'
-            }
-        }
-
-        let dashboardKey
-        if (tab === 'usageMonitor') {
-            dashboardKey = 'usageMonitor'
-        } else {
-            dashboardKey = utils.hasRole(req.user, config.roles.orgAdmin) ? 'businessInsightsLear' : 'businessInsightsNonLear'
-        }
-
-        const dashboardId = normalizeNonEmptyString(config.analyticsDashboards[dashboardKey])
+        const dashboardId = normalizeNonEmptyString(body != null ? body.dashboardId : null)
 
         if (!dashboardId) {
             return {
-                status: 500,
-                error: 'Analytics dashboard is not configured'
+                status: 400,
+                error: 'A dashboardId is required'
+            }
+        }
+
+        const dashboard = getDashboards().find((entry) => entry.dashboardId === dashboardId)
+
+        if (!dashboard) {
+            return {
+                status: 404,
+                error: 'Analytics dashboard not found'
+            }
+        }
+
+        if (!canAccessDashboard(req.user, dashboard)) {
+            return {
+                status: 403,
+                error: 'You are not authorized to access this dashboard'
             }
         }
 
@@ -126,6 +135,22 @@ function analytics() {
         return {
             dashboardId: dashboardId
         }
+    }
+
+    // Returns the dashboards the user can access, in the configured order
+    const getDashboardList = function(req, res) {
+        if (config.analyticsEnabled !== true) {
+            return res.status(403).json({ error: 'Analytics is disabled' })
+        }
+
+        const dashboards = getDashboards()
+            .filter((dashboard) => canAccessDashboard(req.user, dashboard))
+            .map((dashboard) => ({
+                dashboardId: dashboard.dashboardId,
+                label: dashboard.label
+            }))
+
+        return res.status(200).json(dashboards)
     }
 
     const getGuestToken = async function(req, res) {
@@ -159,6 +184,7 @@ function analytics() {
     }
 
     return {
+        getDashboardList: getDashboardList,
         getGuestToken: getGuestToken
     }
 }

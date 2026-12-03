@@ -1969,11 +1969,23 @@ describe('Admin Controller', () => {
         return {
             analytics: 'https://dome-monitoring.eurodyn.com',
             analyticsEnabled: true,
-            analyticsDashboards: {
-                businessInsightsNonLear: '0cd86a99-2d3d-438f-84be-508c4725a5f5',
-                businessInsightsLear: '945ed89c-13ce-4553-afc9-12ec18d14064',
-                usageMonitor: '566cf4c8-e033-43ef-b8fb-24ae7067b416'
-            },
+            analyticsDashboards: [{
+                label: 'Spend Analysis',
+                dashboardId: '17a4cbd6-9f8f-4414-ac72-7701f5217b51',
+                roles: ['all']
+            }, {
+                label: 'Traffic Analysis',
+                dashboardId: '0cd86a99-2d3d-438f-84be-508c4725a5f5',
+                roles: ['seller']
+            }, {
+                label: 'Financial Analysis',
+                dashboardId: '945ed89c-13ce-4553-afc9-12ec18d14064',
+                roles: ['orgAdmin']
+            }, {
+                label: 'Usage Monitor',
+                dashboardId: '566cf4c8-e033-43ef-b8fb-24ae7067b416',
+                roles: ['admin']
+            }],
             analyticsSuperset: {
                 guestTokenPath: '/api/v1/dome/guest_token/'
             }
@@ -2129,6 +2141,152 @@ describe('Admin Controller', () => {
             expect(searchMock).toHaveBeenCalledWith('config', { id: 'analytics', limit: 1 })
             expect(response.status).toHaveBeenCalledWith(200)
             expect(response.json).toHaveBeenCalledWith(expectedResponse)
+            done()
+        })
+    })
+
+    it('should convert a stored legacy analytics dashboards object into the dashboards list', (done) => {
+        const storedConfig = getAnalyticsConfigPayload()
+        storedConfig.analyticsDashboards = {
+            businessInsightsNonLear: '0cd86a99-2d3d-438f-84be-508c4725a5f5',
+            businessInsightsLear: '945ed89c-13ce-4553-afc9-12ec18d14064',
+            usageMonitor: '566cf4c8-e033-43ef-b8fb-24ae7067b416'
+        }
+
+        const indexes = {
+            indexes: {
+                search: jasmine.createSpy('search').and.returnValue(Promise.resolve([{
+                    id: 'analytics',
+                    analytics: storedConfig
+                }])),
+                updateDocument: jasmine.createSpy('updateDocument').and.returnValue(Promise.resolve()),
+                indexDocument: jasmine.createSpy('indexDocument').and.returnValue(Promise.resolve())
+            }
+        }
+
+        const request = {
+            user: {
+                partyId: '1234',
+                roles: [{
+                    name: config.roles.admin
+                }]
+            }
+        }
+
+        const response = jasmine.createSpyObj('res', ['status', 'json'])
+        let resPromise = new Promise((resolve, reject) => {
+            response.json.and.callFake(() => resolve())
+        })
+
+        const instance = getAdminInstance({}, null, indexes)
+        instance.getAnalyticsConfig(request, response)
+
+        resPromise.then(() => {
+            const expectedDashboards = [{
+                label: 'Traffic Analysis',
+                dashboardId: '0cd86a99-2d3d-438f-84be-508c4725a5f5',
+                roles: ['seller']
+            }, {
+                label: 'Financial Analysis',
+                dashboardId: '945ed89c-13ce-4553-afc9-12ec18d14064',
+                roles: ['orgAdmin']
+            }, {
+                label: 'Usage Monitor',
+                dashboardId: '566cf4c8-e033-43ef-b8fb-24ae7067b416',
+                roles: ['admin']
+            }]
+
+            expect(response.status).toHaveBeenCalledWith(200)
+            expect(response.json.calls.mostRecent().args[0].analyticsDashboards).toEqual(expectedDashboards)
+            expect(config.analyticsDashboards).toEqual(expectedDashboards)
+            done()
+        })
+    })
+
+    it('should reject a legacy analytics dashboards object on update', (done) => {
+        const indexes = {
+            indexes: {
+                search: jasmine.createSpy('search').and.returnValue(Promise.resolve([])),
+                updateDocument: jasmine.createSpy('updateDocument').and.returnValue(Promise.resolve()),
+                indexDocument: jasmine.createSpy('indexDocument').and.returnValue(Promise.resolve())
+            }
+        }
+
+        const payload = getAnalyticsConfigPayload()
+        payload.analyticsDashboards = {
+            businessInsightsNonLear: '0cd86a99-2d3d-438f-84be-508c4725a5f5'
+        }
+
+        const request = {
+            user: {
+                partyId: '1234',
+                roles: [{
+                    name: config.roles.admin
+                }]
+            },
+            body: JSON.stringify(payload)
+        }
+
+        const response = jasmine.createSpyObj('res', ['status', 'json'])
+        let resPromise = new Promise((resolve, reject) => {
+            response.json.and.callFake(() => resolve())
+        })
+
+        const instance = getAdminInstance({}, null, indexes)
+        instance.updateAnalyticsConfig(request, response)
+
+        resPromise.then(() => {
+            expect(response.status).toHaveBeenCalledWith(400)
+            expect(response.json).toHaveBeenCalledWith({
+                error: 'Invalid analytics config payload',
+                details: ['analyticsDashboards must be a list']
+            })
+            expect(indexes.indexes.search).not.toHaveBeenCalled()
+            done()
+        })
+    })
+
+    it('should reject invalid analytics dashboards entries on update', (done) => {
+        const indexes = {
+            indexes: {
+                search: jasmine.createSpy('search').and.returnValue(Promise.resolve([])),
+                updateDocument: jasmine.createSpy('updateDocument').and.returnValue(Promise.resolve()),
+                indexDocument: jasmine.createSpy('indexDocument').and.returnValue(Promise.resolve())
+            }
+        }
+
+        const payload = getAnalyticsConfigPayload()
+        payload.analyticsDashboards[1].dashboardId = payload.analyticsDashboards[0].dashboardId
+        payload.analyticsDashboards[2].roles = []
+
+        const request = {
+            user: {
+                partyId: '1234',
+                roles: [{
+                    name: config.roles.admin
+                }]
+            },
+            body: JSON.stringify(payload)
+        }
+
+        const response = jasmine.createSpyObj('res', ['status', 'json'])
+        let resPromise = new Promise((resolve, reject) => {
+            response.json.and.callFake(() => resolve())
+        })
+
+        const instance = getAdminInstance({}, null, indexes)
+        instance.updateAnalyticsConfig(request, response)
+
+        resPromise.then(() => {
+            expect(response.status).toHaveBeenCalledWith(400)
+            expect(response.json).toHaveBeenCalledWith({
+                error: 'Invalid analytics config payload',
+                details: [
+                    'analyticsDashboards[1].dashboardId is duplicated',
+                    'analyticsDashboards[2].roles must be a non-empty list'
+                ]
+            })
+            expect(indexes.indexes.search).not.toHaveBeenCalled()
             done()
         })
     })

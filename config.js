@@ -766,17 +766,27 @@ if (!!process.env.BAE_LP_ANALYTICS_ENABLED) {
     config.analyticsEnabled = process.env.BAE_LP_ANALYTICS_ENABLED == 'true';
 }
 
-config.analyticsDashboards = {
-    businessInsightsNonLear: '',
-    businessInsightsLear: '',
-    usageMonitor: ''
-};
-config.analyticsDashboards.businessInsightsNonLear =
-    process.env.BAE_LP_ANALYTICS_DASHBOARD_BUSINESS_INSIGHTS_NON_LEAR || config.analyticsDashboards.businessInsightsNonLear;
-config.analyticsDashboards.businessInsightsLear =
-    process.env.BAE_LP_ANALYTICS_DASHBOARD_BUSINESS_INSIGHTS_LEAR || config.analyticsDashboards.businessInsightsLear;
-config.analyticsDashboards.usageMonitor =
-    process.env.BAE_LP_ANALYTICS_DASHBOARD_USAGE_MONITOR || config.analyticsDashboards.usageMonitor;
+// Analytics dashboards: ordered list of { label, dashboardId, roles }, where
+// roles contains any of 'all', 'seller', 'orgAdmin' and 'admin'. This is the
+// default value, provided as JSON in BAE_LP_ANALYTICS_DASHBOARDS; the list
+// saved from the admin GUI takes precedence.
+config.analyticsDashboards = (function() {
+    if (!process.env.BAE_LP_ANALYTICS_DASHBOARDS) {
+        return [];
+    }
+
+    try {
+        const result = require('./lib/analyticsDashboards').normalizeDashboards(JSON.parse(process.env.BAE_LP_ANALYTICS_DASHBOARDS));
+        if (result.errors.length === 0) {
+            return result.value;
+        }
+        console.error('Invalid BAE_LP_ANALYTICS_DASHBOARDS, ignoring it: ' + result.errors.join(', '));
+    } catch (e) {
+        console.error('Invalid JSON in BAE_LP_ANALYTICS_DASHBOARDS, ignoring it: ' + e.message);
+    }
+
+    return [];
+})();
 
 config.analyticsSuperset = {
     url: '',
