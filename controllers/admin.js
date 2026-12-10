@@ -24,6 +24,7 @@ const utils = require('./../lib/utils')
 const analyticsDashboardsLib = require('./../lib/analyticsDashboards')
 const uuidv4 = require('uuid').v4
 const { indexes } = require('./../lib/indexes')
+const complianceValidationCache = require('./../lib/complianceValidationCache').complianceValidationCache
 
 const logger = require('./../lib/logger').logger.getLogger('Admin')
 
@@ -529,9 +530,17 @@ function admin() {
         }
     }
 
-    const redirRequest = function(options, req, res) {
+    const redirRequest = function(options, req, res, onSuccess) {
         console.log("Admin endpoint: Making request to the API")
-        axios.request(options).then((resp) => {
+        axios.request(options).then(async (resp) => {
+            if (onSuccess) {
+                try {
+                    await onSuccess(resp)
+                } catch (e) {
+                    utils.log(logger, 'error', req, 'Error processing successful API response: ' + (e && e.message))
+                }
+            }
+
             res.status(resp.status)
 
             for (let header in resp.headers) {
@@ -644,7 +653,10 @@ function admin() {
             }
         }
 
-        redirRequest(patchOptions, req, res)
+        // The certificate has been received, so the validation is no longer in progress
+        redirRequest(patchOptions, req, res, async () => {
+            await complianceValidationCache.release(specId)
+        })
     }
 
     const checkPermissions = function (req, res) {

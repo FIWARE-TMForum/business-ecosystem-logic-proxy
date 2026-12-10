@@ -17,8 +17,12 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+const axios = require('axios');
 const logger = require('./../lib/logger').logger.getLogger('Compliance');
 const complianceClient = require('./../lib/compliance').complianceClient;
+const complianceValidationCache = require('./../lib/complianceValidationCache').complianceValidationCache;
+const tmfUtils = require('./../lib/tmfUtils');
+const utils = require('./../lib/utils');
 
 const compliance = (function() {
     const serializeForLog = function(value) {
@@ -45,6 +49,47 @@ const compliance = (function() {
         return null;
     };
 
+    const getProductSpecUrl = function(specId) {
+        return `${utils.getAPIProtocol('catalog')}://${utils.getAPIHost('catalog')}:${utils.getAPIPort('catalog')}${utils.getAPIPath('catalog')}/productSpecification/${encodeURIComponent(specId)}`;
+    };
+
+    // Loads the stored product specification, the body sent by the client is not trusted
+    const getProductSpecification = async function(specId) {
+        try {
+            const response = await axios.request({
+                url: getProductSpecUrl(specId),
+                method: 'GET'
+            });
+            return response.data;
+        } catch (err) {
+            if (err && err.response) {
+                if (err.response.status === 404) {
+                    throw { status: 404, message: 'Product specification not found' };
+                }
+
+                throw {
+                    status: err.response.status,
+                    message: 'Error retrieving product specification',
+                    body: err.response.data
+                };
+            }
+
+            throw { status: 504, message: 'Catalog API unreachable' };
+        }
+    };
+
+    const sendError = function(res, err, defaultMessage) {
+        const status = err && err.status ? err.status : 500;
+
+        if (err && err.body) {
+            return res.status(status).json(err.body);
+        }
+
+        return res.status(status).json({
+            error: err && err.message ? err.message : defaultMessage
+        });
+    };
+
     const requestCertificate = async function(req, res) {
         const requestId = req && req.id ? req.id : 'n/a';
         logger.debug(`[${requestId}] Compliance endpoint called with bodyType=${typeof req.body}`);
@@ -57,26 +102,53 @@ const compliance = (function() {
             `[${requestId}] Authenticated user context partyId=${req.user.partyId || 'unknown'} userId=${req.user.userId || req.user.id || 'unknown'}`
         );
 
-        let productSpecification;
+        let body;
         try {
-            productSpecification = parseBody(req.body);
-            logger.debug(
-                `[${requestId}] Parsed body keys=${serializeForLog(productSpecification ? Object.keys(productSpecification) : [])}`
-            );
+            body = parseBody(req.body);
         } catch (_) {
             logger.warn(`[${requestId}] Compliance request rejected: invalid body`);
             return res.status(400).json({ error: 'Invalid body' });
         }
 
-        if (!productSpecification) {
-            logger.warn(`[${requestId}] Compliance request rejected: empty body`);
+        if (!body || typeof body.id !== 'string' || body.id.trim().length === 0) {
+            logger.warn(`[${requestId}] Compliance request rejected: missing product specification id`);
             return res.status(400).json({ error: 'Invalid body' });
         }
 
-        logger.info(`[${requestId}] Processing compliance request for product specification: ${productSpecification.id || 'unknown'}`);
+        const specId = body.id.trim();
+
+        let productSpecification;
+        try {
+            productSpecification = await getProductSpecification(specId);
+        } catch (err) {
+            logger.warn(`[${requestId}] Compliance request rejected: ${err.message}`);
+            return sendError(res, err, 'Error retrieving product specification');
+        }
+
+        if (!productSpecification || !tmfUtils.isOwner(req, productSpecification)) {
+            logger.warn(`[${requestId}] Compliance request rejected: user is not the owner of ${specId}`);
+            return res.status(403).json({
+                error: 'You are not authorized to request the validation of this product specification'
+            });
+        }
+
+        logger.info(`[${requestId}] Processing compliance request for product specification: ${specId}`);
         logger.debug(
             `[${requestId}] Product specification summary name=${productSpecification.name || ''}, version=${productSpecification.version || ''}, relatedPartyCount=${Array.isArray(productSpecification.relatedParty) ? productSpecification.relatedParty.length : 0}, characteristicCount=${Array.isArray(productSpecification.productSpecCharacteristic) ? productSpecification.productSpecCharacteristic.length : 0}`
         );
+
+        try {
+            await complianceValidationCache.lock(specId, req.user.partyId);
+        } catch (err) {
+            if (err && err.status === 409) {
+                logger.warn(`[${requestId}] Compliance request rejected: validation already in progress for ${specId}`);
+                return res.status(409).json({ error: err.message });
+            }
+
+            logger.error(`[${requestId}] Error saving compliance validation entry: ${err && err.message}`);
+            return res.status(500).json({ error: 'Error registering the compliance validation request' });
+        }
+
         try {
             const response = await complianceClient.requestProductOfferingCertificate(
                 productSpecification,
@@ -93,20 +165,77 @@ const compliance = (function() {
             logger.debug(
                 `[${requestId}] Compliance error payload=${serializeForLog(err && err.body ? err.body : {})}`
             );
-            const status = err && err.status ? err.status : 500;
 
-            if (err && err.body) {
-                return res.status(status).json(err.body);
+            // The validation was not started, so the provider must be able to retry
+            try {
+                await complianceValidationCache.release(specId);
+            } catch (releaseErr) {
+                logger.error(
+                    `[${requestId}] Error releasing compliance validation entry for ${specId}: ${releaseErr && releaseErr.message}`
+                );
             }
 
-            return res.status(status).json({
-                error: err && err.message ? err.message : 'Unexpected error requesting compliance certificate'
+            return sendError(res, err, 'Unexpected error requesting compliance certificate');
+        }
+    };
+
+    const getValidationStatus = async function(req, res) {
+        if (!req.user) {
+            return res.status(401).json({ error: 'Missing credentials' });
+        }
+
+        const specId = req.params.specId;
+
+        try {
+            // Only entries requested by the caller party are returned, so the status
+            // of products owned by others is not disclosed
+            const entry = await complianceValidationCache.getByOwner(specId, req.user.partyId);
+
+            if (!entry) {
+                return res.status(200).json({ specId: specId, inProgress: false });
+            }
+
+            return res.status(200).json({
+                specId: specId,
+                inProgress: true,
+                requestedAt: entry.requestedAt
             });
+        } catch (err) {
+            logger.error(`Error retrieving compliance validation status for ${specId}: ${err && err.message}`);
+            return res.status(500).json({ error: 'Error retrieving the compliance validation status' });
+        }
+    };
+
+    const cancelValidation = async function(req, res) {
+        if (!req.user) {
+            return res.status(401).json({ error: 'Missing credentials' });
+        }
+
+        if (!utils.isAdmin(req.user)) {
+            return res.status(403).json({ error: 'You are not authorized to cancel compliance validations' });
+        }
+
+        const specId = req.params.specId;
+
+        try {
+            const removed = await complianceValidationCache.release(specId);
+
+            if (!removed) {
+                return res.status(404).json({ error: 'No compliance validation in progress for the product specification' });
+            }
+
+            logger.info(`Compliance validation entry for ${specId} removed by admin ${req.user.id || 'unknown'}`);
+            return res.status(204).end();
+        } catch (err) {
+            logger.error(`Error removing compliance validation entry for ${specId}: ${err && err.message}`);
+            return res.status(500).json({ error: 'Error removing the compliance validation' });
         }
     };
 
     return {
-        requestCertificate: requestCertificate
+        requestCertificate: requestCertificate,
+        getValidationStatus: getValidationStatus,
+        cancelValidation: cancelValidation
     };
 })();
 
