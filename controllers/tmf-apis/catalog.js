@@ -68,6 +68,38 @@ const catalog = (function() {
     const categoryPattern = new RegExp('/category/[^/]+/?$');
     const categoriesPattern = new RegExp('/category/?$');
     const catalogsPattern = new RegExp('/catalog/?$');
+    const LAUNCH_ERROR = Object.freeze({
+        MISSING_OFFERING: 'missingOffering',
+        UNSUPPORTED_BUNDLE: 'unsupportedBundle',
+        LAUNCH_VALIDATION_UNAVAILABLE: 'launchValidationUnavailable',
+        MISSING_PRODUCT_SPECIFICATION_ID: 'missingProductSpecificationId',
+        PRODUCT_SPECIFICATION_UNAVAILABLE: 'productSpecificationUnavailable',
+        MISSING_PROFILE_PICTURE: 'missingProfilePicture',
+        MISSING_SELLER_ORGANIZATION: 'missingSellerOrganization',
+        SELLER_ORGANIZATION_UNAVAILABLE: 'sellerOrganizationUnavailable',
+        MISSING_ORGANIZATION_COUNTRY: 'missingOrganizationCountry',
+        ORGANIZATION_INITIALIZED: 'organizationInitialized',
+        MISSING_COMPLIANCE_CREDENTIAL: 'missingComplianceCredential',
+        MULTIPLE_COMPLIANCE_CREDENTIALS: 'multipleComplianceCredentials',
+        INVALID_CREDENTIAL_FORMAT: 'invalidCredentialFormat',
+        MISSING_CERTIFICATE: 'missingCertificate',
+        INVALID_CERTIFICATE: 'invalidCertificate',
+        MISSING_SIGNATURE: 'missingSignature',
+        INVALID_SIGNATURE: 'invalidSignature',
+        UNSUPPORTED_SIGNATURE_ALGORITHM: 'unsupportedSignatureAlgorithm',
+        TOKEN_NOT_YET_VALID: 'tokenNotYetValid',
+        TOKEN_EXPIRED: 'tokenExpired',
+        MISSING_CREDENTIAL_SUBJECT: 'missingCredentialSubject',
+        MISSING_ISSUER: 'missingIssuer',
+        ISSUER_MISMATCH: 'issuerMismatch',
+        MISSING_CERTIFICATE_ORGANIZATION_ID: 'missingCertificateOrganizationId',
+        MISSING_CREDENTIAL_TYPE: 'missingCredentialType',
+        UNSUPPORTED_CREDENTIAL_TYPE: 'unsupportedCredentialType',
+        MISSING_CREDENTIAL_PRODUCT_ID: 'missingCredentialProductId',
+        PRODUCT_MISMATCH: 'productMismatch',
+        MISSING_LABEL_LEVEL: 'missingLabelLevel',
+        UNSUPPORTED_LABEL_LEVEL: 'unsupportedLabelLevel'
+    });
     const allowedComplianceLabels = ['BL', 'P', 'PP'];
     const allowedComplianceCredentialTypes = new Set([
         'gx:labelcredential',
@@ -565,45 +597,8 @@ const catalog = (function() {
         return organizationSeller ? organizationSeller.id : null;
     };
 
-    const getComplianceCredentialToken = function(productSpec) {
-        if (!productSpec || !Array.isArray(productSpec.productSpecCharacteristic)) {
-            return null;
-        }
-
-        const complianceCharacteristics = productSpec.productSpecCharacteristic.filter((characteristic) => {
-            return characteristic &&
-                typeof characteristic.name === 'string' &&
-                characteristic.name.trim().toLowerCase() === 'compliance:vc';
-        });
-        if (complianceCharacteristics.length !== 1) {
-            return null;
-        }
-
-        const characteristicValues = complianceCharacteristics[0].productSpecCharacteristicValue;
-        if (!Array.isArray(characteristicValues) || characteristicValues.length !== 1) {
-            return null;
-        }
-
-        const complianceToken = characteristicValues[0] && characteristicValues[0].value;
-        return typeof complianceToken === 'string' && complianceToken.trim().length > 0
-            ? complianceToken.trim()
-            : null;
-    };
-
-    const getComplianceCertificate = function(decoded) {
-        const certificateChain = decoded && decoded.header && decoded.header.x5c;
-        if (!Array.isArray(certificateChain) || typeof certificateChain[0] !== 'string') {
-            return null;
-        }
-
-        const certificate = certificateChain[0].replace(/\s/g, '');
-        if (!certificate) {
-            return null;
-        }
-
-        return '-----BEGIN CERTIFICATE-----\n' +
-            certificate.match(/.{1,64}/g).join('\n') +
-            '\n-----END CERTIFICATE-----';
+    const isMissingText = function(value) {
+        return value == null || (typeof value === 'string' && value.trim() === '');
     };
 
     const getCertificateOrganizationIdentifier = function(certificate) {
@@ -625,15 +620,6 @@ const catalog = (function() {
 
         const normalizedIdentifier = values[0].trim();
         return normalizedIdentifier || null;
-    };
-
-    const getComplianceCredential = function(payload) {
-        if (!payload || typeof payload !== 'object') {
-            return null;
-        }
-
-        const credential = payload.verifiableCredential || payload.vc || payload;
-        return credential && credential.credentialSubject ? credential : null;
     };
 
     const getIssuerIdentifier = function(payload, credential) {
@@ -662,112 +648,216 @@ const catalog = (function() {
         });
     };
 
-    const hasMatchingComplianceIssuer = function(payload, credential, certificate) {
-        const issuerIdentifier = getIssuerIdentifier(payload, credential);
-        if (!issuerIdentifier) {
-            return false;
+    const getComplianceCertificate = function(chain, errors) {
+        if (chain == null || (Array.isArray(chain) && isMissingText(chain[0]))) {
+            errors.push(LAUNCH_ERROR.MISSING_CERTIFICATE);
+            return null;
+        }
+        if (!Array.isArray(chain) || typeof chain[0] !== 'string') {
+            errors.push(LAUNCH_ERROR.INVALID_CERTIFICATE);
+            return null;
         }
 
-        const parsedCertificate = new X509Certificate(certificate);
-        const organizationIdentifier = getCertificateOrganizationIdentifier(parsedCertificate);
-        return organizationIdentifier !== null &&
-            issuerIdentifier === complianceIssuerPrefix + organizationIdentifier;
+        const body = chain[0].replace(/\s/g, '').match(/.{1,64}/g).join('\n');
+        const pem = '-----BEGIN CERTIFICATE-----\n' + body + '\n-----END CERTIFICATE-----';
+        try {
+            const certificate = new X509Certificate(pem);
+            return { pem, organizationId: getCertificateOrganizationIdentifier(certificate) };
+        } catch (err) {
+            errors.push(LAUNCH_ERROR.INVALID_CERTIFICATE);
+            return null;
+        }
     };
 
-    const hasValidComplianceCredential = async function(productSpec) {
-        const complianceToken = getComplianceCredentialToken(productSpec);
-        if (!complianceToken || !productSpec.id) {
-            return false;
+    const getComplianceClaimErrors = function(payload, productId, organizationId) {
+        const errors = [];
+        const now = Math.floor(Date.now() / 1000);
+        if ([payload.nbf, payload.exp].some((date) => date !== undefined && !Number.isFinite(date))) {
+            errors.push(LAUNCH_ERROR.INVALID_CREDENTIAL_FORMAT);
+        }
+        if (Number.isFinite(payload.nbf) && payload.nbf > now) {
+            errors.push(LAUNCH_ERROR.TOKEN_NOT_YET_VALID);
+        }
+        if (Number.isFinite(payload.exp) && payload.exp <= now) {
+            errors.push(LAUNCH_ERROR.TOKEN_EXPIRED);
         }
 
+        const credential = payload.verifiableCredential || payload.vc || payload;
+        const issuer = getIssuerIdentifier(payload, credential);
+        if (!issuer) {
+            errors.push(LAUNCH_ERROR.MISSING_ISSUER);
+        } else if (organizationId && issuer !== complianceIssuerPrefix + organizationId) {
+            errors.push(LAUNCH_ERROR.ISSUER_MISMATCH);
+        }
+
+        const types = Array.isArray(credential.type) ? credential.type : [credential.type];
+        if (types.every(isMissingText)) {
+            errors.push(LAUNCH_ERROR.MISSING_CREDENTIAL_TYPE);
+        } else if (!hasAllowedComplianceCredentialType(types)) {
+            errors.push(LAUNCH_ERROR.UNSUPPORTED_CREDENTIAL_TYPE);
+        }
+
+        const subject = credential.credentialSubject;
+        if (!subject) {
+            errors.push(LAUNCH_ERROR.MISSING_CREDENTIAL_SUBJECT);
+            return errors;
+        }
+        if (isMissingText(subject.id)) {
+            errors.push(LAUNCH_ERROR.MISSING_CREDENTIAL_PRODUCT_ID);
+        } else if (productId && subject.id !== productId) {
+            errors.push(LAUNCH_ERROR.PRODUCT_MISMATCH);
+        }
+
+        const label = subject['gx:labelLevel'];
+        if (isMissingText(label)) {
+            errors.push(LAUNCH_ERROR.MISSING_LABEL_LEVEL);
+        } else if (typeof label !== 'string' || !allowedComplianceLabels.includes(label.trim().toUpperCase())) {
+            errors.push(LAUNCH_ERROR.UNSUPPORTED_LABEL_LEVEL);
+        }
+        return errors;
+    };
+
+    const getComplianceTokenErrors = function(token, productId) {
+        let decoded;
         try {
-            const decoded = jwt.decode(complianceToken, { complete: true });
-            const certificate = getComplianceCertificate(decoded);
-            if (!certificate) {
-                return false;
-            }
-
-            const payload = jwt.verify(complianceToken, certificate, {
-                algorithms: ['RS256']
-            });
-            const credential = getComplianceCredential(payload);
-            if (!credential || !credential.credentialSubject) {
-                return false;
-            }
-
-            if (!hasMatchingComplianceIssuer(payload, credential, certificate)) {
-                return false;
-            }
-
-            const credentialTypes = Array.isArray(credential.type)
-                ? credential.type
-                : [credential.type];
-            if (!hasAllowedComplianceCredentialType(credentialTypes)) {
-                return false;
-            }
-
-            const credentialSubject = credential.credentialSubject;
-            if (credentialSubject.id !== productSpec.id) {
-                return false;
-            }
-
-            const labelLevel = credentialSubject['gx:labelLevel'];
-            return typeof labelLevel === 'string' &&
-                allowedComplianceLabels.includes(labelLevel.trim().toUpperCase());
+            decoded = jwt.decode(token, { complete: true });
         } catch (err) {
-            return false;
+            return [LAUNCH_ERROR.INVALID_CREDENTIAL_FORMAT];
         }
+        if (!decoded || !decoded.header || typeof decoded.header !== 'object') {
+            return [LAUNCH_ERROR.INVALID_CREDENTIAL_FORMAT];
+        }
+
+        const errors = [];
+        const certificate = getComplianceCertificate(decoded.header.x5c, errors);
+        if (!decoded.signature) {
+            errors.push(LAUNCH_ERROR.MISSING_SIGNATURE);
+        }
+        if (decoded.header.alg !== 'RS256') {
+            errors.push(LAUNCH_ERROR.UNSUPPORTED_SIGNATURE_ALGORITHM);
+        }
+        const canVerifySignature = errors.length === 0;
+        if (certificate && !certificate.organizationId) {
+            errors.push(LAUNCH_ERROR.MISSING_CERTIFICATE_ORGANIZATION_ID);
+        }
+        if (!canVerifySignature) {
+            return errors;
+        }
+
+        let payload;
+        try {
+            // Validate both time claims below so that independent errors can be reported together.
+            payload = jwt.verify(token, certificate.pem, {
+                algorithms: ['RS256'], ignoreNotBefore: true, ignoreExpiration: true
+            });
+        } catch (err) {
+            return errors.concat(LAUNCH_ERROR.INVALID_SIGNATURE);
+        }
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+            return errors.concat(LAUNCH_ERROR.INVALID_CREDENTIAL_FORMAT);
+        }
+        return errors.concat(getComplianceClaimErrors(payload, productId, certificate.organizationId));
+    };
+
+    const getComplianceCredentialErrors = function(productSpec) {
+        const characteristics = Array.isArray(productSpec.productSpecCharacteristic)
+            ? productSpec.productSpecCharacteristic : [];
+        const credentials = characteristics.filter((characteristic) => characteristic &&
+            typeof characteristic.name === 'string' && characteristic.name.trim().toLowerCase() === 'compliance:vc');
+        if (credentials.length > 1) {
+            return [LAUNCH_ERROR.MULTIPLE_COMPLIANCE_CREDENTIALS];
+        }
+
+        const values = credentials[0]?.productSpecCharacteristicValue;
+        if (values != null && !Array.isArray(values)) {
+            return [LAUNCH_ERROR.INVALID_CREDENTIAL_FORMAT];
+        }
+        if (values && values.length > 1) {
+            return [LAUNCH_ERROR.MULTIPLE_COMPLIANCE_CREDENTIALS];
+        }
+
+        const token = values?.[0]?.value;
+        if (isMissingText(token)) {
+            return [LAUNCH_ERROR.MISSING_COMPLIANCE_CREDENTIAL];
+        }
+        if (typeof token !== 'string') {
+            return [LAUNCH_ERROR.INVALID_CREDENTIAL_FORMAT];
+        }
+        return getComplianceTokenErrors(token.trim(), productSpec.id);
+    };
+
+    const getProductLaunchErrors = async function(offering, productSpec) {
+        if (!productSpec) {
+            const productId = offering.productSpecification?.id;
+            if (!productId) {
+                return [LAUNCH_ERROR.MISSING_PRODUCT_SPECIFICATION_ID];
+            }
+            try {
+                const result = await retrieveAssetAsync('/productSpecification/' + productId);
+                productSpec = result.body;
+            } catch (err) {
+                logger.warn('The product specification could not be retrieved for launch validation');
+                return [LAUNCH_ERROR.PRODUCT_SPECIFICATION_UNAVAILABLE];
+            }
+        }
+        if (!productSpec) {
+            return [LAUNCH_ERROR.PRODUCT_SPECIFICATION_UNAVAILABLE];
+        }
+
+        const errors = [];
+        if (!productSpec.id) {
+            errors.push(LAUNCH_ERROR.MISSING_PRODUCT_SPECIFICATION_ID);
+        }
+        if (!hasProductImage(productSpec)) {
+            errors.push(LAUNCH_ERROR.MISSING_PROFILE_PICTURE);
+        }
+        return errors.concat(getComplianceCredentialErrors(productSpec));
+    };
+
+    const getSellerLaunchErrors = async function(offering) {
+        const organizationId = getSellerOrganizationId(offering);
+        if (!organizationId) {
+            return [LAUNCH_ERROR.MISSING_SELLER_ORGANIZATION];
+        }
+
+        let organization;
+        try {
+            const result = await partyClient.getOrganization(organizationId);
+            organization = result && result.body;
+        } catch (err) {
+            logger.warn('The seller organization could not be retrieved for launch validation');
+            return [LAUNCH_ERROR.SELLER_ORGANIZATION_UNAVAILABLE];
+        }
+        if (!organization) {
+            return [LAUNCH_ERROR.SELLER_ORGANIZATION_UNAVAILABLE];
+        }
+
+        const errors = [];
+        if (!tmfUtils.hasOrganizationCountry(organization)) {
+            errors.push(LAUNCH_ERROR.MISSING_ORGANIZATION_COUNTRY);
+        }
+        if (String(organization.status).trim().toLowerCase() === 'initialized') {
+            errors.push(LAUNCH_ERROR.ORGANIZATION_INITIALIZED);
+        }
+        return errors;
     };
 
     const canOfferingBeLaunched = async function(offering, productSpec = null) {
+        if (!offering) {
+            return [LAUNCH_ERROR.MISSING_OFFERING];
+        }
+        if (offering.isBundle) {
+            return [LAUNCH_ERROR.UNSUPPORTED_BUNDLE];
+        }
         try {
-            if (!offering || offering.isBundle) {
-                return false;
-            }
-
-            const productSpecId = offering && offering.productSpecification && offering.productSpecification.id;
-            let resolvedProductSpec = productSpec;
-            if (!resolvedProductSpec) {
-                if (!productSpecId) {
-                    return false;
-                }
-
-                resolvedProductSpec = await new Promise((resolve, reject) => {
-                    retrieveProduct(productSpecId, function(err, result) {
-                        if (err) {
-                            reject(err);
-                        } else {
-                            resolve(result.body);
-                        }
-                    });
-                });
-            }
-            if (!hasProductImage(resolvedProductSpec)) {
-                return false;
-            }
-
-            const organizationId = getSellerOrganizationId(offering);
-            if (!organizationId) {
-                return false;
-            }
-
-            const organizationResult = await partyClient.getOrganization(organizationId);
-            const organization = organizationResult && organizationResult.body;
-            if (!tmfUtils.hasOrganizationCountry(organization)) {
-                return false;
-            }
-
-            const organizationStatus = organization.status == null
-                ? ''
-                : String(organization.status).trim().toLowerCase();
-            if (organizationStatus === 'initialized') {
-                return false;
-            }
-
-            return await hasValidComplianceCredential(resolvedProductSpec);
+            const [productErrors, sellerErrors] = await Promise.all([
+                getProductLaunchErrors(offering, productSpec),
+                getSellerLaunchErrors(offering)
+            ]);
+            return productErrors.concat(sellerErrors);
         } catch (err) {
             logger.warn('The offering launch requirements could not be evaluated');
-            return false;
+            return [LAUNCH_ERROR.LAUNCH_VALIDATION_UNAVAILABLE];
         }
     };
 
@@ -800,33 +890,27 @@ const catalog = (function() {
         let validStates = null;
         let errorMessageStateProduct = null;
         let errorMessageStateCatalog = null;
+        const isLaunching = typeof newBody?.[LIFE_CYCLE] === 'string' &&
+            newBody[LIFE_CYCLE].toLowerCase() === LAUNCHED_STATE;
         if (previousBody === null) {
             // Offering creation
             validStates = [ACTIVE_STATE, LAUNCHED_STATE];
             errorMessageStateProduct = 'Offerings can only be attached to active or launched products';
             errorMessageStateCatalog = 'Offerings can only be created in a catalog that is active or launched';
-
-            if (config.launchValidationEnabled && newBody && newBody[LIFE_CYCLE] && newBody[LIFE_CYCLE].toLowerCase() === LAUNCHED_STATE && !(await canOfferingBeLaunched(newBody))) {
-                return callback({
-                    status: 403,
-                    message: 'The product offering does not meet the requirements to be launched'
-                });
-            }
-        } else if (
-            previousBody !== null &&
-            newBody &&
-            LIFE_CYCLE in newBody &&
-            newBody[LIFE_CYCLE].toLowerCase() === LAUNCHED_STATE
-        ) {
+        } else if (isLaunching) {
             // Launching an existing offering
             validStates = [LAUNCHED_STATE];
             errorMessageStateProduct = 'Offerings can only be launched when the attached product is also launched';
             errorMessageStateCatalog = 'Offerings can only be launched when the attached catalog is also launched';
+        }
 
-            if (config.launchValidationEnabled && !(await canOfferingBeLaunched(previousBody))) {
+        if (config.launchValidationEnabled && isLaunching) {
+            const launchErrors = await canOfferingBeLaunched(previousBody || newBody);
+            if (launchErrors.length) {
                 return callback({
                     status: 403,
-                    message: 'The product offering does not meet the requirements to be launched'
+                    message: 'The product offering does not meet the requirements to be launched',
+                    launchErrors
                 });
             }
         }
@@ -2835,10 +2919,8 @@ const catalog = (function() {
             if (err) {
                 res.status(err.status || 500).json({ error: 'The product offering cannot be retrieved' });
             } else {
-                canOfferingBeLaunched(result.body).then((canBeLaunched) => {
-                    res.json({
-                        canBeLaunched: canBeLaunched
-                    });
+                canOfferingBeLaunched(result.body).then((errors) => {
+                    res.json({ canBeLaunched: errors.length === 0, errors });
                 });
             }
         });
