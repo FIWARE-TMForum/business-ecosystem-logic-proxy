@@ -103,7 +103,8 @@ describe('Catalog API', function() {
         searchEngine,
         partyClient,
         jwt,
-        x509Certificate
+        x509Certificate,
+        complianceValidationCache
     ) {
         storeClient = storeClient || {};
         storeClient.storeClient = storeClient.storeClient || {};
@@ -147,6 +148,9 @@ describe('Catalog API', function() {
         }
         if (x509Certificate) {
             stubs.crypto = { X509Certificate: x509Certificate };
+        }
+        if (complianceValidationCache) {
+            stubs['./../../lib/complianceValidationCache'] = { complianceValidationCache: complianceValidationCache };
         }
 
         // load config depending on utils
@@ -3645,9 +3649,304 @@ describe('Catalog API', function() {
         testUpdate('PATCH', 404, isOwnerTrue, 404, 'The required resource does not exist', done);
     });
 
-    it('should not allow to make delete requests to the catalog API when no accessing category API', function(done) {
-        testUpdate('DELETE', null, isOwnerTrue, 405, INVALID_METHOD, done);
+    describe('Delete catalog elements', function() {
+        const protocol = config.endpoints.catalog.appSsl ? 'https' : 'http';
+        const serverUrl = protocol + '://' + config.endpoints.catalog.host + ':' + config.endpoints.catalog.port;
+        const owner = [{ id: 'test', role: 'Seller' }];
+        const ONLY_ACTIVE = (name) => 'Only ' + name + 's in Active state can be deleted';
+
+        const getDeleteApi = function(isOwner, complianceCache) {
+            const tmfUtils = {
+                isOwner: isOwner || (() => true)
+            };
+            const utils = {
+                validateLoggedIn: validateLoggedOk
+            };
+            return getCatalogApi({}, tmfUtils, utils, null, null, null, null, null, null, null, complianceCache);
+        };
+
+        const mockRefs = function(path, query, status, body) {
+            return nock(serverUrl).get('/api' + path)
+                .query(Object.assign({}, query, { fields: 'id', limit: '1' }))
+                .reply(status, body);
+        };
+
+        const testDelete = function(apiPath, backendPath, prevStatus, prevBody, isOwner, expectedErr, done, refsMocks, check) {
+            nock(serverUrl).get('/api' + backendPath).reply(prevStatus, prevBody);
+
+            const req = {
+                method: 'DELETE',
+                apiUrl: basepath + apiPath,
+                user: { id: 'test', partyId: 'test', roles: [{ name: config.roles.seller }] },
+                body: {}
+            };
+
+            getDeleteApi(isOwner).checkPermissions(req, function(err) {
+                if (expectedErr) {
+                    expect(err).toEqual(expectedErr);
+                } else {
+                    expect(err).toBe(null);
+                }
+                (refsMocks || []).forEach((mock) => expect(mock.isDone()).toBe(true));
+                if (check) {
+                    check(req);
+                }
+                done();
+            });
+        };
+
+        const productBody = (lifecycleStatus) => ({ id: 'urn:product:1', lifecycleStatus: lifecycleStatus, relatedParty: owner });
+        const offeringBody = (lifecycleStatus) => ({ id: 'urn:offering:1', lifecycleStatus: lifecycleStatus, relatedParty: owner });
+        const catalogBody = (lifecycleStatus, category) => ({
+            id: 'urn:catalog:1',
+            lifecycleStatus: lifecycleStatus,
+            relatedParty: owner,
+            category: category
+        });
+
+        // Product specs
+
+        it('should allow to delete an owned Active product spec that is not in use', function(done) {
+            testDelete('/productSpecification/urn:product:1', '/productSpecification/urn:product:1', 200,
+                productBody('Active'), null, null, done, [
+                    mockRefs('/productOffering', { 'productSpecification.id': 'urn:product:1' }, 200, []),
+                    mockRefs('/productSpecification', { 'bundledProductSpecification.id': 'urn:product:1' }, 200, [])
+                ], (req) => {
+                    expect(req.apiUrl).toBe('/catalog/productSpecification/urn:product:1');
+                    expect(req.extraData.deletedAsset).toEqual({ type: 'product', body: productBody('Active') });
+                });
+        });
+
+        it('should not allow to delete a product spec used by offerings', function(done) {
+            testDelete('/productSpecification/urn:product:1', '/productSpecification/urn:product:1', 200,
+                productBody('Active'), null, {
+                    status: 409,
+                    message: 'The product spec cannot be deleted because it is used by product offerings or product spec bundles'
+                }, done, [
+                    mockRefs('/productOffering', { 'productSpecification.id': 'urn:product:1' }, 200, [{ id: 'urn:offering:1' }])
+                ]);
+        });
+
+        it('should not allow to delete a product spec included in a bundle', function(done) {
+            testDelete('/productSpecification/urn:product:1', '/productSpecification/urn:product:1', 200,
+                productBody('Active'), null, {
+                    status: 409,
+                    message: 'The product spec cannot be deleted because it is used by product offerings or product spec bundles'
+                }, done, [
+                    mockRefs('/productOffering', { 'productSpecification.id': 'urn:product:1' }, 200, []),
+                    mockRefs('/productSpecification', { 'bundledProductSpecification.id': 'urn:product:1' }, 200, [{ id: 'urn:product:2' }])
+                ]);
+        });
+
+        it('should return 500 when the product spec references cannot be checked', function(done) {
+            testDelete('/productSpecification/urn:product:1', '/productSpecification/urn:product:1', 200,
+                productBody('Active'), null, {
+                    status: 500,
+                    message: 'It was not possible to check if the product spec is in use'
+                }, done, [
+                    mockRefs('/productOffering', { 'productSpecification.id': 'urn:product:1' }, 500, {})
+                ]);
+        });
+
+        ['Launched', 'Retired', 'Obsolete'].forEach((status) => {
+            it('should not allow to delete a ' + status + ' product spec', function(done) {
+                testDelete('/productSpecification/urn:product:1', '/productSpecification/urn:product:1', 200,
+                    productBody(status), null, { status: 409, message: ONLY_ACTIVE('product spec') }, done);
+            });
+        });
+
+        it('should not allow to delete a non-owned product spec', function(done) {
+            testDelete('/productSpecification/urn:product:1', '/productSpecification/urn:product:1', 200,
+                productBody('Active'), () => false, {
+                    status: 403,
+                    message: INVALID_USER_UPDATE
+                }, done);
+        });
+
+        it('should return 404 when deleting a product spec that does not exist', function(done) {
+            testDelete('/productSpecification/urn:product:1', '/productSpecification/urn:product:1', 404,
+                {}, null, { status: 404, message: 'The required resource does not exist' }, done);
+        });
+
+        it('should return 500 when the product spec to delete cannot be retrieved', function(done) {
+            testDelete('/productSpecification/urn:product:1', '/productSpecification/urn:product:1', 500,
+                {}, null, { status: 500, message: FAILED_TO_RETRIEVE }, done);
+        });
+
+        // Offerings
+
+        it('should allow to delete an owned Active offering that is not bundled', function(done) {
+            testDelete('/productOffering/urn:offering:1', '/productOffering/urn:offering:1', 200,
+                offeringBody('Active'), null, null, done, [
+                    mockRefs('/productOffering', { 'bundledProductOffering.id': 'urn:offering:1' }, 200, [])
+                ], (req) => {
+                    expect(req.apiUrl).toBe('/catalog/productOffering/urn:offering:1');
+                    expect(req.extraData.deletedAsset.type).toBe('offering');
+                });
+        });
+
+        it('should allow to delete an offering through its catalog path using the plain offering path', function(done) {
+            testDelete('/catalog/urn:catalog:1/productOffering/urn:offering:1', '/productOffering/urn:offering:1', 200,
+                offeringBody('Active'), null, null, done, [
+                    mockRefs('/productOffering', { 'bundledProductOffering.id': 'urn:offering:1' }, 200, [])
+                ], (req) => {
+                    expect(req.apiUrl).toBe('/catalog/productOffering/urn:offering:1');
+                });
+        });
+
+        it('should not allow to delete an offering included in a bundle', function(done) {
+            testDelete('/productOffering/urn:offering:1', '/productOffering/urn:offering:1', 200,
+                offeringBody('Active'), null, {
+                    status: 409,
+                    message: 'The product offering cannot be deleted because it is included in offering bundles'
+                }, done, [
+                    mockRefs('/productOffering', { 'bundledProductOffering.id': 'urn:offering:1' }, 200, [{ id: 'urn:offering:2' }])
+                ]);
+        });
+
+        it('should not allow to delete a Launched offering', function(done) {
+            testDelete('/productOffering/urn:offering:1', '/productOffering/urn:offering:1', 200,
+                offeringBody('Launched'), null, { status: 409, message: ONLY_ACTIVE('product offering') }, done);
+        });
+
+        // Catalogs
+
+        it('should allow to delete an owned Active catalog without offerings', function(done) {
+            testDelete('/catalog/urn:catalog:1', '/catalog/urn:catalog:1', 200,
+                catalogBody('Active', [{ id: 'urn:category:1' }]), null, null, done, [
+                    mockRefs('/productOffering', { category: 'urn:category:1' }, 200, [])
+                ], (req) => {
+                    expect(req.apiUrl).toBe('/catalog/catalog/urn:catalog:1');
+                    expect(req.extraData.deletedAsset.type).toBe('catalog');
+                });
+        });
+
+        it('should allow to delete an Active catalog without categories', function(done) {
+            testDelete('/catalog/urn:catalog:1', '/catalog/urn:catalog:1', 200,
+                catalogBody('Active'), null, null, done);
+        });
+
+        it('should not allow to delete a catalog with offerings', function(done) {
+            testDelete('/catalog/urn:catalog:1', '/catalog/urn:catalog:1', 200,
+                catalogBody('Active', [{ id: 'urn:category:1' }]), null, {
+                    status: 409,
+                    message: 'The catalog cannot be deleted because it contains product offerings'
+                }, done, [
+                    mockRefs('/productOffering', { category: 'urn:category:1' }, 200, [{ id: 'urn:offering:1' }])
+                ]);
+        });
+
+        it('should not allow to delete a Launched catalog', function(done) {
+            testDelete('/catalog/urn:catalog:1', '/catalog/urn:catalog:1', 200,
+                catalogBody('Launched', [{ id: 'urn:category:1' }]), null,
+                { status: 409, message: ONLY_ACTIVE('catalog') }, done);
+        });
+
+        // Not allowed
+
+        ['/productOfferingPrice/urn:price:1', '/productSpecification', '/catalog'].forEach((path) => {
+            it('should not allow to delete ' + path, function(done) {
+                const req = {
+                    method: 'DELETE',
+                    apiUrl: basepath + path,
+                    user: { id: 'test', roles: [] },
+                    body: {}
+                };
+
+                getDeleteApi().checkPermissions(req, function(err) {
+                    expect(err).toEqual({ status: 405, message: INVALID_METHOD });
+                    done();
+                });
+            });
+        });
+
+        // Post validation clean up
+
+        const runPostDelete = function(type, body, done, check, isOwner, complianceCache) {
+            const api = getDeleteApi(isOwner, complianceCache);
+            api.executePostValidation({
+                method: 'DELETE',
+                status: 204,
+                apiUrl: '/catalog/' + type + '/' + body.id,
+                user: { id: 'test', partyId: 'test' },
+                extraData: { deletedAsset: { type: type, body: body } }
+            }, function(err) {
+                expect(err).toBe(null);
+                check();
+                done();
+            });
+        };
+
+        it('should release the compliance validation of a deleted product spec', function(done) {
+            const complianceCache = { release: jasmine.createSpy('release').and.returnValue(Promise.resolve(true)) };
+
+            runPostDelete('product', productBody('Active'), done, () => {
+                expect(complianceCache.release).toHaveBeenCalledWith('urn:product:1');
+            }, null, complianceCache);
+        });
+
+        it('should not fail when the compliance validation of a deleted product spec cannot be released', function(done) {
+            const complianceCache = { release: jasmine.createSpy('release').and.returnValue(Promise.reject(new Error('db'))) };
+
+            runPostDelete('product', productBody('Active'), done, () => {
+                expect(complianceCache.release).toHaveBeenCalledWith('urn:product:1');
+            }, null, complianceCache);
+        });
+
+        it('should delete the prices and price plan components of a deleted offering', function(done) {
+            const offering = Object.assign(offeringBody('Active'), {
+                productOfferingPrice: [{ id: 'urn:price:plan' }, { id: 'urn:price:2' }]
+            });
+
+            nock(serverUrl).get('/api/productOfferingPrice')
+                .query({ id: 'urn:price:plan,urn:price:2', limit: '2' })
+                .reply(200, [
+                    { id: 'urn:price:plan', isBundle: true, bundledPopRelationship: [{ id: 'urn:price:comp' }] },
+                    { id: 'urn:price:2' }
+                ]);
+            const deletes = ['urn:price:plan', 'urn:price:2', 'urn:price:comp'].map((id) =>
+                nock(serverUrl).delete('/api/productOfferingPrice/' + id).reply(id === 'urn:price:2' ? 500 : 204)
+            );
+
+            runPostDelete('offering', offering, done, () => {
+                // A failing price deletion does not stop the rest
+                deletes.forEach((mock) => expect(mock.isDone()).toBe(true));
+            });
+        });
+
+        it('should delete the owned root category of a deleted catalog', function(done) {
+            const catalog = catalogBody('Active', [{ id: 'urn:category:bridge' }, { id: 'urn:category:system' }]);
+
+            nock(serverUrl).get('/api/category/urn:category:bridge')
+                .reply(200, { id: 'urn:category:bridge', isRoot: true, relatedParty: owner });
+            nock(serverUrl).get('/api/category/urn:category:system')
+                .reply(200, { id: 'urn:category:system', isRoot: true, relatedParty: [{ id: 'operator', role: 'Seller' }] });
+            const bridgeDelete = nock(serverUrl).delete('/api/category/urn:category:bridge').reply(204);
+            const systemDelete = nock(serverUrl).delete('/api/category/urn:category:system').reply(204);
+
+            runPostDelete('catalog', catalog, done, () => {
+                expect(bridgeDelete.isDone()).toBe(true);
+                expect(systemDelete.isDone()).toBe(false);
+            }, (req, category) => category.relatedParty[0].id === 'test');
+        });
+
+        it('should not clean up when the deletion failed', function(done) {
+            const complianceCache = { release: jasmine.createSpy('release') };
+            const api = getDeleteApi(null, complianceCache);
+
+            api.executePostValidation({
+                method: 'DELETE',
+                status: 404,
+                apiUrl: '/catalog/productSpecification/urn:product:1',
+                extraData: { deletedAsset: { type: 'product', body: productBody('Active') } }
+            }, function(err) {
+                expect(err).toBe(null);
+                expect(complianceCache.release).not.toHaveBeenCalled();
+                done();
+            });
+        });
     });
+
 
     // OFFERINGS
 
@@ -4999,16 +5298,13 @@ describe('Catalog API', function() {
 
     var testUpdateCatalogWithOfferings = function(catalogBody, offeringsInfo, errorStatus, errorMsg, done) {
         var catalogPath = '/catalog/7';
-        var offeringsPath = '/productOffering?href=';
-
-        for(let offering of offeringsInfo.offerings){
-            offeringsPath += offering.id + ','
-        }
-        offeringsPath = offeringsPath.substring(0, offeringsPath.length-1)
+        // Offerings are retrieved from the backend through the catalog categories
+        var offeringsPath = '/productOffering?category=urn:category:7&fields=lifecycleStatus&offset=0&limit=100';
         var prevBody = {
             validFor: {
                 startDateTime: '2017-10-12T10:00:08'
             },
+            category: [{ id: 'urn:category:7' }],
             relatedParty: previousProductBody.relatedParty
         };
 
@@ -5256,6 +5552,62 @@ describe('Catalog API', function() {
         };
 
         testUpdateCatalogWithOfferings(catalogBody, offeringsInfo, 400, OFFERS_NOT_RETIRED_CATALOG, done);
+    });
+
+    it('should not allow to retire a catalog when its offerings cannot be retrieved', function(done) {
+        var catalogBody = JSON.stringify({
+            lifecycleStatus: 'retired'
+        });
+
+        var offeringsInfo = {
+            requestStatus: 500,
+            offerings: []
+        };
+
+        testUpdateCatalogWithOfferings(catalogBody, offeringsInfo, 500, OFFERINGS_NOT_RETRIEVED, done);
+    });
+
+    it('should check all the pages of catalog offerings when retiring a catalog', function(done) {
+        var protocol = config.endpoints.catalog.appSsl ? 'https' : 'http';
+        var serverUrl = protocol + '://' + config.endpoints.catalog.host + ':' + config.endpoints.catalog.port;
+        var firstPage = [];
+
+        for (let i = 0; i < 100; i++) {
+            firstPage.push({ id: 'urn:offering:' + i, lifecycleStatus: 'Retired' });
+        }
+
+        nock(serverUrl).get('/api/catalog/7').reply(200, {
+            id: '7',
+            validFor: { startDateTime: '2017-10-12T10:00:08' },
+            category: [{ id: 'urn:category:7' }],
+            relatedParty: previousProductBody.relatedParty
+        });
+        var firstPageMock = nock(serverUrl).get('/api/productOffering')
+            .query({ category: 'urn:category:7', fields: 'lifecycleStatus', offset: '0', limit: '100' })
+            .reply(200, firstPage);
+        var secondPageMock = nock(serverUrl).get('/api/productOffering')
+            .query({ category: 'urn:category:7', fields: 'lifecycleStatus', offset: '100', limit: '100' })
+            .reply(200, [{ id: 'urn:offering:100', lifecycleStatus: 'Launched' }]);
+
+        var tmfUtils = {
+            isOwner: () => true,
+            validateNameField: () => null,
+            validateDescriptionField: () => null,
+            isValidStatusTransition: () => true
+        };
+        var catalogApi = getCatalogApi({}, tmfUtils, { validateLoggedIn: validateLoggedOk, hasRole: () => true });
+
+        catalogApi.checkPermissions({
+            method: 'PATCH',
+            apiUrl: basepath + '/catalog/7',
+            user: { id: 'test', roles: [{ name: config.roles.seller }] },
+            body: JSON.stringify({ lifecycleStatus: 'retired' })
+        }, function(err) {
+            expect(firstPageMock.isDone()).toBe(true);
+            expect(secondPageMock.isDone()).toBe(true);
+            expect(err).toEqual({ status: 400, message: OFFERS_NOT_RETIRED_CATALOG });
+            done();
+        });
     });
 
     // it('should not allow to retire a catalog if the attached offerings cannot be retrieved', function(done) {

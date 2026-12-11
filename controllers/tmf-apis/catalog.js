@@ -22,6 +22,7 @@
 const async = require('async')
 const axios = require('axios')
 const config = require('./../../config')
+const { complianceValidationCache } = require('./../../lib/complianceValidationCache')
 const { X509Certificate } = require('crypto')
 const deepcopy = require('deepcopy')
 const equal = require('deep-equal')
@@ -49,6 +50,7 @@ var RETIRED_STATE = 'retired';
 var OBSOLETE_STATE = 'obsolete';
 const PRICE_COMPONENT_QUERY_BATCH_SIZE = 10;
 const PRICE_PLAN_QUERY_PAGE_SIZE = 100;
+const CATALOG_OFFERINGS_PAGE_SIZE = 100;
 const CONSTRAINT_PRICE_TYPE = 'constraint';
 
 // Validator to check user permissions for accessing TMForum resources
@@ -386,6 +388,17 @@ const catalog = (function() {
                 status: status
             });
         })
+    };
+
+    const deleteAssetAsync = function(assetPath) {
+        const uri = utils.getAPIURL(
+            config.endpoints.catalog.appSsl,
+            config.endpoints.catalog.host,
+            config.endpoints.catalog.port,
+            `${config.endpoints.catalog.apiPath}${assetPath}`
+        );
+
+        return axios.delete(uri);
     };
 
     const checkAssetStatus = function(assetBody, validStates) {
@@ -2165,6 +2178,41 @@ const catalog = (function() {
     /////////////////////////////////////////// UPDATE ///////////////////////////////////////////
     //////////////////////////////////////////////////////////////////////////////////////////////
 
+    const getValidatedStates = function(assetType) {
+        // For each state to be validated, this map contains the list of valid states of the offerings
+        // attached to the asset whose state is going to be changed and the message to be returned
+        // in case the asset cannot be updated
+        let validatedStates = {};
+
+        validatedStates[RETIRED_STATE] = {
+            offeringsValidStates: [RETIRED_STATE, OBSOLETE_STATE],
+            errorMsg: 'All the attached offerings must be retired or obsolete to retire a ' + assetType
+        };
+
+        validatedStates[OBSOLETE_STATE] = {
+            offeringsValidStates: [OBSOLETE_STATE],
+            errorMsg: 'All the attached offerings must be obsolete to make a ' + assetType + ' obsolete'
+        };
+
+        return validatedStates;
+    };
+
+    const getNewLifeCycle = function(assetBody) {
+        return assetBody && LIFE_CYCLE in assetBody ? assetBody[LIFE_CYCLE].toLowerCase() : null;
+    };
+
+    const checkOfferingsState = function(offerings, newLifeCycle, validatedStates) {
+        const validStates = validatedStates[newLifeCycle]['offeringsValidStates'];
+        const offeringsValid = (Array.isArray(offerings) ? offerings : []).every((offering) =>
+            validStates.indexOf(String(offering[LIFE_CYCLE] || '').toLowerCase()) >= 0
+        );
+
+        return offeringsValid ? null : {
+            status: 400,
+            message: validatedStates[newLifeCycle]['errorMsg']
+        };
+    };
+
     const validateElemOfferings = function(newUrl, newLifeCycle, validatedStates, callback) {
         retrieveAsset(newUrl, function(err, result) {
             if (err) {
@@ -2173,73 +2221,57 @@ const catalog = (function() {
                     message: 'Attached offerings cannot be retrieved'
                 });
             } else {
-                const offerings = result.body;
-                let offeringsValid = true;
-
-                for (let i = 0; i < offerings.length && offeringsValid; i++) {
-                    offeringsValid =
-                        validatedStates[newLifeCycle]['offeringsValidStates'].indexOf(
-                            offerings[i][LIFE_CYCLE].toLowerCase()
-                        ) >= 0;
-                }
-
-                if (offeringsValid) {
-                    callback(null);
-                } else {
-                    callback({
-                        status: 400,
-                        message: validatedStates[newLifeCycle]['errorMsg']
-                    });
-                }
+                callback(checkOfferingsState(result.body, newLifeCycle, validatedStates));
             }
         });
     }
 
-    const validateInvolvedOfferingsState = function(assertType, assetBody, offeringsPath, callback) {
-        // For each state to be validated, this map contains the list of valid states of the offerings
-        // attached to the asset whose state is going to be changed and the message to be returned
-        // in case the asset cannot be updated
-        let validatedStates = {};
+    // Retrieves all the offerings attached to a catalog. Offerings are linked to a catalog
+    // through the catalog categories. Each category is queried on its own and paginated,
+    // since upstream OR queries can return incomplete pages.
+    const getCatalogOfferings = async function(catalog) {
+        const offerings = new Map();
 
-        validatedStates[RETIRED_STATE] = {
-            offeringsValidStates: [RETIRED_STATE, OBSOLETE_STATE],
-            errorMsg: 'All the attached offerings must be retired or obsolete to retire a ' + assertType
-        };
+        for (const categoryId of getCategoryIds(catalog)) {
+            let offset = 0;
+            let page;
 
-        validatedStates[OBSOLETE_STATE] = {
-            offeringsValidStates: [OBSOLETE_STATE],
-            errorMsg: 'All the attached offerings must be obsolete to make a ' + assertType + ' obsolete'
-        };
+            do {
+                const response = await retrieveAssetAsync(
+                    `/productOffering?category=${categoryId}&fields=${LIFE_CYCLE}` +
+                    `&offset=${offset}&limit=${CATALOG_OFFERINGS_PAGE_SIZE}`
+                );
+                page = Array.isArray(response.body) ? response.body : [];
+                page.forEach((offering) => offerings.set(offering.id, offering));
+                offset += CATALOG_OFFERINGS_PAGE_SIZE;
+            } while (page.length === CATALOG_OFFERINGS_PAGE_SIZE);
+        }
 
-        let newLifeCycle = assetBody && LIFE_CYCLE in assetBody ? assetBody[LIFE_CYCLE].toLowerCase() : null;
+        return Array.from(offerings.values());
+    };
 
-        if (newLifeCycle in validatedStates && assertType == 'catalog') {
-            // Get catalog offerings from the database
+    const validateCatalogOfferingsState = function(catalog, newBody, callback) {
+        const validatedStates = getValidatedStates('catalog');
+        const newLifeCycle = getNewLifeCycle(newBody);
 
-            const catalogId = offeringsPath.split('/')[3]
-            const query = {
-                catalog: catalogId
-            }
+        if (!(newLifeCycle in validatedStates)) {
+            return callback(null);
+        }
 
-            indexes.search('offering', query)
-                .then((result) => {
-                    let newUrl = '/productOffering?href='
+        getCatalogOfferings(catalog)
+            .then((offerings) => callback(checkOfferingsState(offerings, newLifeCycle, validatedStates)))
+            .catch(() => callback({
+                status: 500,
+                message: 'Attached offerings cannot be retrieved'
+            }));
+    };
 
-                    if (result.length == 0) {
-                        return callback(null)
-                    }
-                    let ids = result.map((hit) => {
-                        return hit.id
-                    })
+    const validateProductOfferingsState = function(productBody, offeringsPath, callback) {
+        const validatedStates = getValidatedStates('product');
+        const newLifeCycle = getNewLifeCycle(productBody);
 
-                    newUrl += ids.join(',')
-                    validateElemOfferings(newUrl, newLifeCycle, validatedStates, callback)
-                })
-
-        } else if (newLifeCycle in validatedStates && assertType == 'product') {
-            let newUrl = offeringsPath.replace('/catalog/', '')
-
-            validateElemOfferings(newUrl, newLifeCycle, validatedStates, callback)
+        if (newLifeCycle in validatedStates) {
+            validateElemOfferings(offeringsPath.replace('/catalog/', ''), newLifeCycle, validatedStates, callback);
         } else {
             callback(null);
         }
@@ -2346,16 +2378,8 @@ const catalog = (function() {
                                             validateCatalog(req, previousBody, parsedBody, callback);
                                         },
                                         function(callback) {
-                                            // Retrieve all the offerings contained in the catalog
-                                            var slash = req.apiUrl.endsWith('/') ? '' : '/';
-                                            var offeringsInCatalogPath = req.apiUrl + slash + 'productOffering';
-
-                                            validateInvolvedOfferingsState(
-                                                'catalog',
-                                                parsedBody,
-                                                offeringsInCatalogPath,
-                                                callback
-                                            );
+                                            // Check the state of the offerings contained in the catalog
+                                            validateCatalogOfferingsState(previousBody, parsedBody, callback);
                                         }
                                     ],
                                     callback
@@ -2381,8 +2405,7 @@ const catalog = (function() {
                                             var offeringsContainProductPath =
                                                 baseUrl + '/productOffering?productSpecification.id=' + productId;
 
-                                            validateInvolvedOfferingsState(
-                                                'product',
+                                            validateProductOfferingsState(
                                                 parsedBody,
                                                 offeringsContainProductPath,
                                                 callback
@@ -2429,14 +2452,183 @@ const catalog = (function() {
         }
     };
 
-    const isCategory = function(req, callback) {
-        if (!categoryPattern.test(req.apiUrl)) {
+    //////////////////////////////////////////////////////////////////////////////////////////////
+    /////////////////////////////////////////// DELETE ///////////////////////////////////////////
+    //////////////////////////////////////////////////////////////////////////////////////////////
+
+    // Catalog elements in Active state behave as drafts, so they can be deleted
+    const deleteTargets = [{
+        type: 'catalog',
+        name: 'catalog',
+        pattern: /^\/catalog\/([^/]+)$/,
+        path: (id) => `/catalog/${id}`,
+        referencedMsg: 'The catalog cannot be deleted because it contains product offerings',
+        references: (body) => getCategoryIds(body).map((categoryId) => `/productOffering?category=${categoryId}`)
+    }, {
+        type: 'product',
+        name: 'product spec',
+        pattern: /^\/productSpecification\/([^/]+)$/,
+        path: (id) => `/productSpecification/${id}`,
+        referencedMsg: 'The product spec cannot be deleted because it is used by product offerings or product spec bundles',
+        references: (body) => [
+            `/productOffering?productSpecification.id=${body.id}`,
+            `/productSpecification?bundledProductSpecification.id=${body.id}`
+        ]
+    }, {
+        type: 'offering',
+        name: 'product offering',
+        // Offerings can be accessed directly or through their catalog
+        pattern: /^(?:\/catalog\/[^/]+)?\/productOffering\/([^/]+)$/,
+        path: (id) => `/productOffering/${id}`,
+        referencedMsg: 'The product offering cannot be deleted because it is included in offering bundles',
+        references: (body) => [`/productOffering?bundledProductOffering.id=${body.id}`]
+    }];
+
+    const getDeleteTarget = function(apiUrl) {
+        const path = apiUrl.split('?')[0]
+            .replace(`/${config.endpoints.catalog.path}`, '')
+            .replace(/\/$/, '');
+
+        for (const target of deleteTargets) {
+            const match = path.match(target.pattern);
+            if (match) {
+                return { target: target, path: target.path(match[1]) };
+            }
+        }
+
+        return null;
+    };
+
+    const validateDelete = function(req, callback) {
+        if (categoryPattern.test(req.apiUrl)) {
+            return validateUpdate(req, callback);
+        }
+
+        const deleteTarget = getDeleteTarget(req.apiUrl);
+        if (deleteTarget == null) {
             return callback({
                 status: 405,
                 message: 'The HTTP method DELETE is not allowed in the accessed API'
             });
         }
-        callback(null);
+
+        const target = deleteTarget.target;
+        retrieveAsset(deleteTarget.path, function(err, result) {
+            if (err) {
+                return callback(err.status === 404 ? {
+                    status: 404,
+                    message: 'The required resource does not exist'
+                } : {
+                    status: 500,
+                    message: 'The TMForum APIs fails to retrieve the object you are trying to update/delete'
+                });
+            }
+
+            const previousBody = result.body;
+
+            if (!tmfUtils.isOwner(req, previousBody)) {
+                return callback({
+                    status: 403,
+                    message: 'The user making the request is not the owner of the accessed resource'
+                });
+            }
+
+            if (!tmfUtils.isActive(previousBody)) {
+                return callback({
+                    status: 409,
+                    message: `Only ${target.name}s in Active state can be deleted`
+                });
+            }
+
+            const endpoint = config.endpoints.catalog;
+            const references = target.references(previousBody).map((path) => ({ endpoint: endpoint, path: path }));
+
+            tmfUtils.hasReferences(references).then((referenced) => {
+                if (referenced) {
+                    return callback({
+                        status: 409,
+                        message: target.referencedMsg
+                    });
+                }
+
+                // Offerings accessed through their catalog are removed using the plain TMForum path
+                req.apiUrl = `/${config.endpoints.catalog.path}${deleteTarget.path}`;
+                req.extraData = Object.assign({}, req.extraData, {
+                    deletedAsset: { type: target.type, body: previousBody }
+                });
+                callback(null);
+            }).catch(() => {
+                callback({
+                    status: 500,
+                    message: `It was not possible to check if the ${target.name} is in use`
+                });
+            });
+        });
+    };
+
+    const deleteOfferingPrices = async function(offering) {
+        const priceIds = (Array.isArray(offering.productOfferingPrice) ? offering.productOfferingPrice : [])
+            .map((ref) => ref && ref.id)
+            .filter((id) => !!id);
+
+        if (priceIds.length === 0) {
+            return;
+        }
+
+        // Price plans include their price components as bundled relationships
+        const ids = new Set(priceIds);
+        const prices = await retrievePricesTMF(priceIds, 'The offering prices cannot be retrieved');
+
+        if (prices.result) {
+            prices.result.forEach((price) => {
+                (Array.isArray(price.bundledPopRelationship) ? price.bundledPopRelationship : [])
+                    .forEach((ref) => ref && ref.id && ids.add(ref.id));
+            });
+        } else {
+            logger.warn(`The price components of the deleted offering ${offering.id} cannot be retrieved`);
+        }
+
+        for (const id of ids) {
+            try {
+                await deleteAssetAsync(`/productOfferingPrice/${id}`);
+            } catch (err) {
+                logger.warn(`The price ${id} of the deleted offering ${offering.id} cannot be deleted`);
+            }
+        }
+    };
+
+    const deleteCatalogCategories = async function(req, catalog) {
+        for (const categoryId of getCategoryIds(catalog)) {
+            try {
+                const result = await retrieveAssetAsync(`/category/${categoryId}`);
+
+                // Only the root bridge category created with the catalog is owned by the seller,
+                // system categories are owned by the operator
+                if (result.body && result.body.isRoot && tmfUtils.isOwner(req, result.body)) {
+                    await deleteAssetAsync(`/category/${categoryId}`);
+                }
+            } catch (err) {
+                logger.warn(`The category ${categoryId} of the deleted catalog ${catalog.id} cannot be deleted`);
+            }
+        }
+    };
+
+    const cleanUpDeletedAsset = async function(req) {
+        const deletedAsset = req.extraData.deletedAsset;
+        const body = deletedAsset.body;
+
+        try {
+            if (deletedAsset.type === 'offering') {
+                await deleteOfferingPrices(body);
+            } else if (deletedAsset.type === 'product') {
+                // A deleted product spec does not need its compliance credential anymore
+                await complianceValidationCache.release(body.id);
+            } else if (deletedAsset.type === 'catalog') {
+                await deleteCatalogCategories(req, body);
+            }
+        } catch (err) {
+            logger.warn(`The ${deletedAsset.type} ${body.id} was deleted, but its related data cannot be cleaned up: ${err && err.message}`);
+        }
     };
 
     const processQuery = async (req, callback) => {
@@ -2620,7 +2812,7 @@ const catalog = (function() {
         POST: [utils.validateLoggedIn, validateCreation],
         PATCH: [utils.validateLoggedIn, validateUpdate],
         PUT: [utils.methodNotAllowed],
-        DELETE: [utils.validateLoggedIn, isCategory, validateUpdate]
+        DELETE: [utils.validateLoggedIn, validateDelete]
     };
 
     const checkPermissions = function(req, callback) {
@@ -2683,6 +2875,10 @@ const catalog = (function() {
 
         const path = (req.apiUrl || '').split('?')[0];
         let body;
+
+        if (req.method == 'DELETE' && req.extraData && req.extraData.deletedAsset) {
+            return cleanUpDeletedAsset(req).then(() => callback(null));
+        }
 
         if (req.method == 'GET' && req.apiUrl.indexOf('/productOffering') > -1) {
             sortSearchResponse(req, 'offering')

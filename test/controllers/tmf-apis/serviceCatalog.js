@@ -486,6 +486,94 @@ describe('ServiceSpecification API', function() {
             })
         })
 
+        describe('delete', () => {
+            const serviceId = 'urn:service-spec:1';
+            const ownedSpec = (lifecycleStatus) => ({
+                id: serviceId,
+                lifecycleStatus: lifecycleStatus,
+                relatedParty: [{ id: 'test', role: 'Seller' }]
+            });
+
+            function testDeleteService(prevStatus, prevBody, isOwner, expectedErr, done, refsNock) {
+                nock(url).get(`/api${path}/${serviceId}`).reply(prevStatus, prevBody);
+
+                const utils = {
+                    validateLoggedIn: (req, callback) => callback(null),
+                    hasRole: () => isOwner
+                };
+                const tmfUtils = {
+                    hasPartyRole: () => isOwner
+                };
+
+                const serviceAPI = getServiceSpecAPI(tmfUtils, utils);
+                const req = {
+                    user: seller,
+                    method: 'DELETE',
+                    body: {},
+                    apiUrl: `/${config.endpoints.service.path}${path}/${serviceId}`,
+                    url: `${path}/${serviceId}`,
+                    headers: {}
+                };
+
+                serviceAPI.checkPermissions(req, (err) => {
+                    if (expectedErr) {
+                        expect(err).toEqual(expectedErr);
+                    } else {
+                        expect(err).toBe(null);
+                    }
+                    if (refsNock) {
+                        expect(refsNock.isDone()).toBe(true);
+                    }
+                    done();
+                });
+            }
+
+            const mockProductSpecRefs = (status, body) => nock(prodSpecUrl).get('/api/productSpecification')
+                .query({ 'serviceSpecification.id': serviceId, fields: 'id', limit: '1' })
+                .reply(status, body);
+
+            it('should allow to delete an owned Active service spec not used by product specs', (done) => {
+                testDeleteService(200, ownedSpec('Active'), true, null, done, mockProductSpecRefs(200, []));
+            });
+
+            it('should reject deleting an Active service spec used by product specs', (done) => {
+                testDeleteService(200, ownedSpec('Active'), true, {
+                    status: 409,
+                    message: 'The service spec cannot be deleted because it is used by product specs'
+                }, done, mockProductSpecRefs(200, [{ id: 'urn:product-spec:1' }]));
+            });
+
+            it('should raise 500 when the product spec references cannot be checked', (done) => {
+                testDeleteService(200, ownedSpec('Active'), true, {
+                    status: 500,
+                    message: 'It was not possible to check if the service spec is in use'
+                }, done, mockProductSpecRefs(500, {}));
+            });
+
+            ['Launched', 'Retired', 'Obsolete'].forEach((status) => {
+                it('should reject deleting a ' + status + ' service spec', (done) => {
+                    testDeleteService(200, ownedSpec(status), true, {
+                        status: 409,
+                        message: 'Only service specs in Active state can be deleted'
+                    }, done);
+                });
+            });
+
+            it('should reject deleting a non-owned service spec', (done) => {
+                testDeleteService(200, ownedSpec('Active'), false, {
+                    status: 403,
+                    message: 'Unauthorized to update non-owned/non-seller services'
+                }, done);
+            });
+
+            it('should raise 404 when deleting a service spec that does not exist', (done) => {
+                testDeleteService(404, {}, true, {
+                    status: 404,
+                    message: 'The required service does not exist'
+                }, done);
+            });
+        })
+
         describe('not allowed method', function() {
             function testNotAllowedMethod(method, done) {
                 var serviceAPI = getServiceSpecAPI({}, {});
@@ -500,7 +588,6 @@ describe('ServiceSpecification API', function() {
             }
             it('should raise 405 not allowed method', function(done) {
                 testNotAllowedMethod('PUT', done)
-                testNotAllowedMethod('DELETE', done)
             })
         })
     })

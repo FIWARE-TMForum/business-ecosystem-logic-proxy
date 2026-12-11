@@ -492,6 +492,106 @@ describe('ResourceSpecification API', function() {
             })
         })
 
+        describe('delete', () => {
+            const resourceId = 'urn:resource-spec:1';
+            const serviceUrl = (config.endpoints.service.appSsl ? 'https' : 'http') + '://' +
+                config.endpoints.service.host + ':' + config.endpoints.service.port;
+            const ownedSpec = (lifecycleStatus) => ({
+                id: resourceId,
+                lifecycleStatus: lifecycleStatus,
+                relatedParty: [{ id: 'test', role: 'Seller' }]
+            });
+
+            function testDeleteResource(prevStatus, prevBody, isOwner, expectedErr, done, refsNocks) {
+                nock(url).get(`${apiPath}${path}/${resourceId}`).reply(prevStatus, prevBody);
+
+                const utils = {
+                    validateLoggedIn: (req, callback) => callback(null),
+                    hasRole: () => isOwner
+                };
+                const tmfUtils = {
+                    hasPartyRole: () => isOwner
+                };
+
+                const resourceApi = getResourceSpecAPI(tmfUtils, utils);
+                const req = {
+                    user: seller,
+                    method: 'DELETE',
+                    body: {},
+                    apiUrl: `/${config.endpoints.resource.path}${path}/${resourceId}`,
+                    url: `${path}/${resourceId}`,
+                    headers: {}
+                };
+
+                resourceApi.checkPermissions(req, (err) => {
+                    if (expectedErr) {
+                        expect(err).toEqual(expectedErr);
+                    } else {
+                        expect(err).toBe(null);
+                    }
+                    (refsNocks || []).forEach((refsNock) => expect(refsNock.isDone()).toBe(true));
+                    done();
+                });
+            }
+
+            const mockProductSpecRefs = (status, body) => nock(prodSpecUrl).get(apiPath + '/productSpecification')
+                .query({ 'resourceSpecification.id': resourceId, fields: 'id', limit: '1' })
+                .reply(status, body);
+
+            const mockServiceSpecRefs = (status, body) => nock(serviceUrl).get(apiPath + '/serviceSpecification')
+                .query({ 'resourceSpecification.id': resourceId, fields: 'id', limit: '1' })
+                .reply(status, body);
+
+            it('should allow to delete an owned Active resource spec not used by product or service specs', (done) => {
+                testDeleteResource(200, ownedSpec('Active'), true, null, done,
+                    [mockProductSpecRefs(200, []), mockServiceSpecRefs(200, [])]);
+            });
+
+            it('should reject deleting an Active resource spec used by product specs', (done) => {
+                testDeleteResource(200, ownedSpec('Active'), true, {
+                    status: 409,
+                    message: 'The resource spec cannot be deleted because it is used by product or service specs'
+                }, done, [mockProductSpecRefs(200, [{ id: 'urn:product-spec:1' }])]);
+            });
+
+            it('should reject deleting an Active resource spec used by service specs', (done) => {
+                testDeleteResource(200, ownedSpec('Active'), true, {
+                    status: 409,
+                    message: 'The resource spec cannot be deleted because it is used by product or service specs'
+                }, done, [mockProductSpecRefs(200, []), mockServiceSpecRefs(200, [{ id: 'urn:service-spec:1' }])]);
+            });
+
+            it('should raise 500 when the references cannot be checked', (done) => {
+                testDeleteResource(200, ownedSpec('Active'), true, {
+                    status: 500,
+                    message: 'It was not possible to check if the resource spec is in use'
+                }, done, [mockProductSpecRefs(200, []), mockServiceSpecRefs(500, {})]);
+            });
+
+            ['Launched', 'Retired', 'Obsolete'].forEach((status) => {
+                it('should reject deleting a ' + status + ' resource spec', (done) => {
+                    testDeleteResource(200, ownedSpec(status), true, {
+                        status: 409,
+                        message: 'Only resource specs in Active state can be deleted'
+                    }, done);
+                });
+            });
+
+            it('should reject deleting a non-owned resource spec', (done) => {
+                testDeleteResource(200, ownedSpec('Active'), false, {
+                    status: 403,
+                    message: 'Unauthorized to update non-owned/non-seller resource specs'
+                }, done);
+            });
+
+            it('should raise 404 when deleting a resource spec that does not exist', (done) => {
+                testDeleteResource(404, {}, true, {
+                    status: 404,
+                    message: 'The required resource does not exist'
+                }, done);
+            });
+        })
+
         describe('not allowed method', function (){
             function TestNotAllowedMethod(method, done){
                 var resourceApi = getResourceSpecAPI( {}, {});
@@ -507,7 +607,6 @@ describe('ResourceSpecification API', function() {
 
             it('should raise 405 not allowed method', function(done){
                 TestNotAllowedMethod('PUT', done)
-                TestNotAllowedMethod('DELETE', done)
             })
         })
 

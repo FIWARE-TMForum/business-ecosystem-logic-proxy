@@ -1384,4 +1384,72 @@ describe('TMF Utils', function() {
             await testAttachSpec('usage', '/usageSpecification')
         });
     })
+
+    describe('Is Active', function() {
+        it('should return true for Active elements regardless of the case', function() {
+            const tmfUtils = getTmfUtils();
+            expect(tmfUtils.isActive({ lifecycleStatus: 'Active' })).toBe(true);
+            expect(tmfUtils.isActive({ lifecycleStatus: 'active' })).toBe(true);
+        });
+
+        it('should return false for non Active or invalid elements', function() {
+            const tmfUtils = getTmfUtils();
+            ['Launched', 'Retired', 'Obsolete'].forEach((status) => {
+                expect(tmfUtils.isActive({ lifecycleStatus: status })).toBe(false);
+            });
+            expect(tmfUtils.isActive({})).toBe(false);
+            expect(tmfUtils.isActive(null)).toBe(false);
+        });
+    });
+
+    describe('Has References', function() {
+        const endpoint = { appSsl: false, host: 'localhost', port: 1234, apiPath: '/api' };
+        const getUtils = () => ({
+            getAPIURL: (ssl, host, port, path) => 'http://' + host + ':' + port + path
+        });
+        const getTmfUtilsWithAxios = function(axios) {
+            return proxyquire('../../lib/tmfUtils', {
+                './../config': config,
+                './utils': getUtils(),
+                axios: axios
+            });
+        };
+
+        it('should return true and stop when a query returns results', async () => {
+            const axios = { get: jasmine.createSpy('get').and.returnValue(Promise.resolve({ data: [{ id: '1' }] })) };
+            const result = await getTmfUtilsWithAxios(axios).hasReferences([
+                { endpoint: endpoint, path: '/productOffering?productSpecification.id=1' },
+                { endpoint: endpoint, path: '/productSpecification' }
+            ]);
+
+            expect(result).toBe(true);
+            expect(axios.get.calls.count()).toBe(1);
+            expect(axios.get).toHaveBeenCalledWith(
+                'http://localhost:1234/api/productOffering?productSpecification.id=1&fields=id&limit=1');
+        });
+
+        it('should return false when no query returns results', async () => {
+            const axios = { get: jasmine.createSpy('get').and.returnValue(Promise.resolve({ data: [] })) };
+            const result = await getTmfUtilsWithAxios(axios).hasReferences([
+                { endpoint: endpoint, path: '/productOffering?productSpecification.id=1' },
+                { endpoint: endpoint, path: '/productSpecification' }
+            ]);
+
+            expect(result).toBe(false);
+            expect(axios.get).toHaveBeenCalledWith('http://localhost:1234/api/productSpecification?fields=id&limit=1');
+        });
+
+        it('should reject when a query fails', async () => {
+            const axios = { get: () => Promise.reject(new Error('fail')) };
+            let error = null;
+            try {
+                await getTmfUtilsWithAxios(axios).hasReferences([
+                    { endpoint: endpoint, path: '/productSpecification' }
+                ]);
+            } catch (err) {
+                error = err;
+            }
+            expect(error).not.toBe(null);
+        });
+    });
 });
