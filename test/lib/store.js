@@ -393,4 +393,64 @@ describe('Store Client', function() {
             done();
         });
     });
+
+    describe('notifyOrganization', function() {
+        const NOTIFY_PATH = '/charging/api/orderManagement/notify';
+        const ORG_ID = 'urn:ngsi-ld:organization:org-1';
+
+        const mockNotify = function(status, response, onBody) {
+            config.endpoints.charging.appSsl = false;
+            const serverUrl = 'http://' + config.endpoints.charging.host + ':' + config.endpoints.charging.port;
+
+            nock(serverUrl, {
+                reqheaders: {
+                    'content-type': 'application/json'
+                }
+            })
+                .post(NOTIFY_PATH, (body) => {
+                    if (onBody) {
+                        onBody(body);
+                    }
+                    return true;
+                })
+                .reply(status, response);
+        };
+
+        it('should send the notification to the given organization', function(done) {
+            let receivedBody;
+            mockNotify(200, {}, (body) => {
+                receivedBody = body;
+            });
+
+            storeClient.notifyOrganization(ORG_ID, 'Subject', '<p>Hi</p>', (err) => {
+                expect(err).toBe(null);
+                expect(receivedBody).toEqual({ recipient: ORG_ID, subject: 'Subject', message: '<p>Hi</p>' });
+                done();
+            });
+        });
+
+        it('should return the backend error when the organization cannot be notified', function(done) {
+            mockNotify(400, { error: 'The organization does not have an email' });
+
+            storeClient.notifyOrganization(ORG_ID, 'Subject', '<p>Hi</p>', (err) => {
+                expect(err).toEqual({
+                    status: 400,
+                    message: 'The organization does not have an email'
+                });
+                done();
+            });
+        });
+
+        it('should return a generic error when the backend fails', function(done) {
+            mockNotify(500);
+
+            storeClient.notifyOrganization(ORG_ID, 'Subject', '<p>Hi</p>', (err) => {
+                expect(err).toEqual({
+                    status: 500,
+                    message: 'The server has failed sending the notification'
+                });
+                done();
+            });
+        });
+    });
 });

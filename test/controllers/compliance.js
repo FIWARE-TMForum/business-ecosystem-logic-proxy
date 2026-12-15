@@ -57,7 +57,14 @@ describe('Compliance controller', function() {
             getAPIHost: () => 'catalog.example.com',
             getAPIPort: () => 8080,
             getAPIPath: () => '/catalog',
-            isAdmin: (user) => user.roles.some((r) => r.name === 'admin')
+            isAdmin: (user) => user.roles.some((r) => r.name === 'admin'),
+            isOrganization: (req) => !!req.user && !!req.user.userId
+        };
+
+        const storeClient = opts.storeClient || {
+            notifyOrganization: jasmine.createSpy('notifyOrganization').and.callFake(
+                (recipient, subject, message, callback) => callback(null, { status: 200 })
+            )
         };
 
         const controller = proxyquire('../../controllers/compliance', {
@@ -69,6 +76,9 @@ describe('Compliance controller', function() {
             },
             './../lib/complianceValidationCache': {
                 complianceValidationCache: cache
+            },
+            './../lib/store': {
+                storeClient: storeClient
             },
             './../lib/tmfUtils': tmfUtils,
             './../lib/utils': utils,
@@ -86,7 +96,7 @@ describe('Compliance controller', function() {
             }
         }).compliance;
 
-        return { controller, axios, cache, requestCert, tmfUtils };
+        return { controller, axios, cache, requestCert, tmfUtils, storeClient };
     };
 
     const getResponse = function() {
@@ -104,7 +114,12 @@ describe('Compliance controller', function() {
     };
 
     const ownerUser = function() {
-        return { partyId: OWNER_PARTY, accessToken: 'test-token', roles: [] };
+        // Organization profile, as built by the auth middleware when acting on behalf of it
+        return { id: 'org-1', userId: 'user-1', partyId: OWNER_PARTY, accessToken: 'test-token', roles: [] };
+    };
+
+    const flushPromises = function() {
+        return new Promise((resolve) => setImmediate(resolve));
     };
 
     describe('requestCertificate', function() {
@@ -116,6 +131,24 @@ describe('Compliance controller', function() {
 
             expect(res.status).toHaveBeenCalledWith(401);
             expect(res.json).toHaveBeenCalledWith({ error: 'Missing credentials' });
+        });
+
+        it('should return 403 when the requester is an individual', async function() {
+            const { controller, axios, cache, storeClient } = getController();
+            const res = getResponse();
+
+            await controller.requestCertificate(
+                { user: { partyId: 'urn:individual:1', accessToken: 'test-token', roles: [] }, body: '{"id":"prod-1"}' },
+                res
+            );
+
+            expect(res.status).toHaveBeenCalledWith(403);
+            expect(res.json).toHaveBeenCalledWith({
+                error: 'Compliance validations can only be requested on behalf of an organization'
+            });
+            expect(axios.request).not.toHaveBeenCalled();
+            expect(cache.lock).not.toHaveBeenCalled();
+            expect(storeClient.notifyOrganization).not.toHaveBeenCalled();
         });
 
         it('should return 400 when body is invalid', async function() {
@@ -242,18 +275,100 @@ describe('Compliance controller', function() {
             expect(res.json).toHaveBeenCalledWith({ certificateId: 'cert-1' });
         });
 
+        it('should notify the provider organization when the validation is requested', async function() {
+            const { controller, storeClient } = getController();
+            const res = getResponse();
+
+            await controller.requestCertificate({ user: ownerUser(), body: '{"id":"prod-1"}' }, res);
+
+            expect(storeClient.notifyOrganization).toHaveBeenCalledWith(
+                OWNER_PARTY,
+                'Compliance profile validation requested',
+                jasmine.any(String),
+                jasmine.any(Function)
+            );
+
+            const message = storeClient.notifyOrganization.calls.mostRecent().args[2];
+            expect(message).toContain('Stored spec');
+            expect(message).toContain('1.0');
+            expect(message).toContain('prod-1');
+        });
+
+        it('should escape the product information included in the notification', async function() {
+            const spec = Object.assign({}, storedSpec, { name: 'My <b>product</b> & "co"' });
+            const axios = {
+                request: jasmine.createSpy('request').and.returnValue(Promise.resolve({ data: spec }))
+            };
+            const { controller, storeClient } = getController({ axios });
+            const res = getResponse();
+
+            await controller.requestCertificate({ user: ownerUser(), body: '{"id":"prod-1"}' }, res);
+
+            const message = storeClient.notifyOrganization.calls.mostRecent().args[2];
+            expect(message).toContain('My &lt;b&gt;product&lt;/b&gt; &amp; &quot;co&quot;');
+            expect(message).not.toContain('<b>product</b>');
+        });
+
+        it('should not wait for the notification to answer the provider', async function() {
+            const storeClient = {
+                // The callback is never called
+                notifyOrganization: jasmine.createSpy('notifyOrganization')
+            };
+            const { controller } = getController({ storeClient });
+            const res = getResponse();
+
+            await controller.requestCertificate({ user: ownerUser(), body: '{"id":"prod-1"}' }, res);
+
+            expect(res.status).toHaveBeenCalledWith(201);
+            expect(res.json).toHaveBeenCalledWith({ certificateId: 'cert-1' });
+        });
+
+        it('should return the validation response if the notification fails', async function() {
+            const storeClient = {
+                notifyOrganization: jasmine.createSpy('notifyOrganization').and.callFake(
+                    (recipient, subject, message, callback) => callback({ status: 400, message: 'No email' })
+                )
+            };
+            const { controller, cache } = getController({ storeClient });
+            const res = getResponse();
+
+            await controller.requestCertificate({ user: ownerUser(), body: '{"id":"prod-1"}' }, res);
+            await flushPromises();
+
+            expect(storeClient.notifyOrganization).toHaveBeenCalled();
+            expect(cache.release).not.toHaveBeenCalled();
+            expect(res.status.calls.count()).toBe(1);
+            expect(res.status).toHaveBeenCalledWith(201);
+            expect(res.json).toHaveBeenCalledWith({ certificateId: 'cert-1' });
+        });
+
+        it('should return the validation response if the notification throws synchronously', async function() {
+            const storeClient = {
+                notifyOrganization: jasmine.createSpy('notifyOrganization').and.throwError('boom')
+            };
+            const { controller } = getController({ storeClient });
+            const res = getResponse();
+
+            await controller.requestCertificate({ user: ownerUser(), body: '{"id":"prod-1"}' }, res);
+            await flushPromises();
+
+            expect(res.status.calls.count()).toBe(1);
+            expect(res.status).toHaveBeenCalledWith(201);
+        });
+
         it('should release the lock and map service errors to API response', async function() {
             const requestCert = jasmine.createSpy('requestProductOfferingCertificate').and.returnValue(Promise.reject({
                 status: 422,
                 body: { error: 'Invalid compliance request' },
                 message: 'Invalid compliance request'
             }));
-            const { controller, cache } = getController({ requestCert });
+            const { controller, cache, storeClient } = getController({ requestCert });
             const res = getResponse();
 
             await controller.requestCertificate({ user: ownerUser(), body: '{"id":"prod-1"}' }, res);
 
             expect(cache.release).toHaveBeenCalledWith('prod-1');
+            expect(storeClient.notifyOrganization).not.toHaveBeenCalled();
             expect(res.status).toHaveBeenCalledWith(422);
             expect(res.json).toHaveBeenCalledWith({ error: 'Invalid compliance request' });
         });
