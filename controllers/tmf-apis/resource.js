@@ -259,12 +259,44 @@ const resource = (function (){
         storeClient.validateResource(isUpdate ? 'update' : 'create', resource, req.user, callback)
     }
 
+    // Active resource specs behave as drafts, so they can be removed while no product
+    // or service spec uses them
+    const validateDeletion = function(req, callback) {
+        if (!tmfUtils.isActive(req.prevBody)) {
+            return callback({
+                status: 409,
+                message: 'Only resource specs in Active state can be deleted'
+            });
+        }
+
+        tmfUtils.hasReferences([{
+            endpoint: config.endpoints.catalog,
+            path: `/productSpecification?resourceSpecification.id=${req.prevBody.id}`
+        }, {
+            endpoint: config.endpoints.service,
+            path: `/serviceSpecification?resourceSpecification.id=${req.prevBody.id}`
+        }]).then((referenced) => {
+            if (referenced) {
+                return callback({
+                    status: 409,
+                    message: 'The resource spec cannot be deleted because it is used by product or service specs'
+                });
+            }
+            callback(null);
+        }).catch(() => {
+            callback({
+                status: 500,
+                message: 'It was not possible to check if the resource spec is in use'
+            });
+        });
+    };
+
     const validators = {
         GET: [validateRetrieving, lifecycleFilter.prepare],
         POST: [utils.validateLoggedIn, parseBody, validateOwnerSellerPost, validateFields, validateResource],
         PATCH: [utils.validateLoggedIn, parseBody, getPrevVersion, validateUpdate, validateOwnerSeller, validateFields, validateResource],
         PUT: [utils.methodNotAllowed],
-        DELETE: [utils.methodNotAllowed]
+        DELETE: [utils.validateLoggedIn, getPrevVersion, validateOwnerSeller, validateDeletion]
     };
 
     var checkPermissions = function(req, callback) {

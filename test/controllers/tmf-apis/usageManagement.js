@@ -50,7 +50,7 @@ describe('Usage Management API', function() {
             const methodNotAllowedMessage = 'This method used is not allowed in the accessed API';
 
             const testMethodNotAllowed = function(method, done) {
-                const utils = jasmine.createSpyObj('utils', ['methodNotAllowed']);
+                const utils = jasmine.createSpyObj('utils', ['methodNotAllowed', 'validateLoggedIn']);
                 utils.methodNotAllowed.and.callFake(function(req, callback) {
                     return callback({
                         status: methodNotAllowedStatus,
@@ -534,7 +534,7 @@ describe('Usage Management API', function() {
                 usageManagementAPI.checkPermissions(req, function(err) {
                     expect(err).toEqual({
                         status: 409,
-                        message: 'The usage spec cannot be deleted because it is being used by active or launched product offers'
+                        message: 'The usage spec cannot be retired because it is being used by active or launched product offers'
                     });
                     expect(axios.get.calls.argsFor(1)[0]).toContain('/productOfferingPrice?usageSpecId=usage-spec-id');
                     expect(axios.get.calls.argsFor(2)[0]).toContain('/productOfferingPrice?bundledPopRelationship.id=usage-price-id');
@@ -656,7 +656,7 @@ describe('Usage Management API', function() {
                 usageManagementAPI.checkPermissions(req, function(err) {
                     expect(err).toEqual({
                         status: 409,
-                        message: 'The usage spec cannot be deleted because it is being used by active or launched product offers'
+                        message: 'The usage spec cannot be retired because it is being used by active or launched product offers'
                     });
                     expect(axios.get.calls.argsFor(2)[0]).toContain('limit=100&offset=0');
                     expect(axios.get.calls.argsFor(3)[0]).toContain('limit=100&offset=100');
@@ -704,6 +704,104 @@ describe('Usage Management API', function() {
                     });
 
                     done();
+                });
+            });
+
+            describe('Deletion', function() {
+                const realTmfUtils = require('../../../lib/tmfUtils');
+                const usageSpec = (lifecycleStatus) => ({
+                    id: 'usage-spec-id',
+                    lifecycleStatus: lifecycleStatus,
+                    relatedParty: [{ id: DEFAULT_USER_ID, role: config.roles.seller }]
+                });
+
+                const testDelete = function(getResult, hasReferences, isOwner, expectedErr, done, apiPath) {
+                    const axios = jasmine.createSpyObj('axios', ['get']);
+                    axios.get.and.callFake(getResult);
+
+                    const tmfUtils = buildTmfUtils();
+                    tmfUtils.hasPartyRole.and.returnValue(isOwner);
+                    tmfUtils.isActive = realTmfUtils.isActive;
+                    tmfUtils.hasReferences = jasmine.createSpy('hasReferences').and.callFake(hasReferences);
+
+                    const utils = buildUtils();
+                    utils.methodNotAllowed = jasmine.createSpy('methodNotAllowed').and.callFake((req, callback) =>
+                        callback({ status: 405, message: 'The HTTP method DELETE is not allowed in the accessed API' }));
+
+                    const path = apiPath || '/usageSpecification/usage-spec-id';
+                    const req = {
+                        method: 'DELETE',
+                        apiUrl: `/${config.endpoints.usage.path}${path}`,
+                        url: path,
+                        user: { partyId: DEFAULT_USER_ID },
+                        headers: {},
+                        body: {}
+                    };
+
+                    getUsageManagementAPI({}, {}, utils, tmfUtils, axios).checkPermissions(req, function(err) {
+                        if (expectedErr) {
+                            expect(err).toEqual(expectedErr);
+                        } else {
+                            expect(err).toBeFalsy();
+                            expect(tmfUtils.hasReferences).toHaveBeenCalledWith([{
+                                endpoint: config.endpoints.catalog,
+                                path: '/productOfferingPrice?usageSpecId=usage-spec-id'
+                            }]);
+                        }
+                        done();
+                    });
+                };
+
+                const found = (body) => () => Promise.resolve({ status: 200, data: body });
+
+                it('should allow to delete an owned Active usage spec not used by prices', function(done) {
+                    testDelete(found(usageSpec('Active')), () => Promise.resolve(false), true, null, done);
+                });
+
+                it('should not allow to delete a usage spec used by prices', function(done) {
+                    testDelete(found(usageSpec('Active')), () => Promise.resolve(true), true, {
+                        status: 409,
+                        message: 'The usage spec cannot be deleted because it is used by product offering prices'
+                    }, done);
+                });
+
+                it('should return 500 when the prices using the usage spec cannot be checked', function(done) {
+                    testDelete(found(usageSpec('Active')), () => Promise.reject(new Error('fail')), true, {
+                        status: 500,
+                        message: 'It was not possible to check if the usage spec is in use'
+                    }, done);
+                });
+
+                ['Launched', 'Retired', 'Obsolete'].forEach((status) => {
+                    it('should not allow to delete a ' + status + ' usage spec', function(done) {
+                        testDelete(found(usageSpec(status)), () => Promise.resolve(false), true, {
+                            status: 409,
+                            message: 'Only usage specs in Active state can be deleted'
+                        }, done);
+                    });
+                });
+
+                it('should not allow to delete a non-owned usage spec', function(done) {
+                    testDelete(found(usageSpec('Active')), () => Promise.resolve(false), false, {
+                        status: 403,
+                        message: 'Unauthorized to create/update non-owned usage specs'
+                    }, done);
+                });
+
+                it('should return 404 when the usage spec does not exist', function(done) {
+                    testDelete(() => Promise.reject({ response: { status: 404 } }), () => Promise.resolve(false), true, {
+                        status: 404,
+                        message: 'The required usage spec does not exist'
+                    }, done);
+                });
+
+                ['/usage/usage-id', '/usageSpecification'].forEach((path) => {
+                    it('should not allow to delete ' + path, function(done) {
+                        testDelete(found({}), () => Promise.resolve(false), true, {
+                            status: 405,
+                            message: 'The HTTP method DELETE is not allowed in the accessed API'
+                        }, done, path);
+                    });
                 });
             });
 

@@ -1,4 +1,5 @@
-/* Copyright (c) 2015 - 2016 CoNWeT Lab., Universidad Politécnica de Madrid
+/* Copyright (c) 2015 CoNWeT Lab., Universidad Politécnica de Madrid
+ * Copyright (c) 2026 Future Internet Consulting and Development Solutions S.L.
  *
  * This file belongs to the business-ecosystem-logic-proxy of the
  * Business API Ecosystem
@@ -17,9 +18,31 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-var charging = (function() {
-    var checkPermissions = function(req, callback) {
-        if (req.apiUrl.indexOf('api/orderManagement/orders/refund') >= 0) {
+const charging = (function() {
+    // Endpoints only meant to be called by the proxy itself, never by clients.
+    // notify allows sending emails to any organization and has no auth in the backend.
+    // notify/configured is the public contact-us channel and must stay reachable
+    const isPrivatePath = function(path) {
+        return path.indexOf('api/ordermanagement/orders/refund') >= 0 ||
+            /api\/ordermanagement\/notify\/?$/.test(path);
+    };
+
+    const normalizePath = function(apiUrl) {
+        let path = String(apiUrl || '').split('?')[0];
+
+        try {
+            path = decodeURIComponent(path);
+        } catch (e) {
+            // Malformed encoding, check the raw path
+        }
+
+        return path.replace(/\\/g, '/').replace(/\/{2,}/g, '/').toLowerCase();
+    };
+
+    const checkPermissions = function(req, callback) {
+        const path = normalizePath(req.apiUrl);
+
+        if (isPrivatePath(path)) {
             callback({
                 status: 403,
                 message: 'This API is private'

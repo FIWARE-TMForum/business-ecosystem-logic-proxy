@@ -34,7 +34,7 @@ const usageManagement = (function() {
     const OBSOLETE_STATE = 'obsolete';
     const LAUNCHED_STATE = 'launched';
     const CATALOG_QUERY_PAGE_SIZE = 100;
-    const USAGE_SPEC_IN_ACTIVE_OFFER_ERROR = 'The usage spec cannot be deleted because it is being used by active or launched product offers';
+    const USAGE_SPEC_IN_ACTIVE_OFFER_ERROR = 'The usage spec cannot be retired because it is being used by active or launched product offers';
     const lifecycleFilter = createSpecificationLifecycleFilter('usageSpecification');
 
     const checkFilters = function(req, callback) {
@@ -287,6 +287,47 @@ const usageManagement = (function() {
         return /\/usageSpecification(?:\/|\?|$)/.test(req.apiUrl || req.url || '');
     }
 
+    const isUsageSpecificationItemRequest = function(req) {
+        return /\/usageSpecification\/[^/?]+\/?(?:\?|$)/.test(req.apiUrl || '');
+    }
+
+    // Only usage specs can be deleted, the rest of the usage API resources cannot
+    const validateDeleteTarget = function(req, callback) {
+        if (!isUsageSpecificationItemRequest(req)) {
+            return utils.methodNotAllowed(req, callback);
+        }
+
+        callback(null);
+    }
+
+    // Active usage specs behave as drafts, so they can be removed while no price uses them
+    const validateDeletion = function(req, callback) {
+        if (!tmfUtils.isActive(req.prevBody)) {
+            return callback({
+                status: 409,
+                message: 'Only usage specs in Active state can be deleted'
+            });
+        }
+
+        tmfUtils.hasReferences([{
+            endpoint: config.endpoints.catalog,
+            path: `/productOfferingPrice?usageSpecId=${encodeURIComponent(req.prevBody.id)}`
+        }]).then((referenced) => {
+            if (referenced) {
+                return callback({
+                    status: 409,
+                    message: 'The usage spec cannot be deleted because it is used by product offering prices'
+                });
+            }
+            callback(null);
+        }).catch(() => {
+            callback({
+                status: 500,
+                message: 'It was not possible to check if the usage spec is in use'
+            });
+        });
+    }
+
     const setUsageSpecLastUpdate = function(req, callback) {
         if (isUsageSpecificationRequest(req)) {
             req.parsedBody.lastUpdate = new Date().toISOString();
@@ -340,7 +381,7 @@ const usageManagement = (function() {
         POST: [utils.validateLoggedIn, parseBody, validateOwnerCreate, setUsageSpecLastUpdate],
         PATCH: [utils.validateLoggedIn, parseBody, getPrevVersion, validateUpdate, validateOwnerUpdate, setUsageSpecLastUpdate],
         PUT: [utils.methodNotAllowed],
-        DELETE: [utils.methodNotAllowed]
+        DELETE: [validateDeleteTarget, utils.validateLoggedIn, getPrevVersion, validateOwnerUpdate, validateDeletion]
     };
 
     const checkPermissions = function(req, callback) {

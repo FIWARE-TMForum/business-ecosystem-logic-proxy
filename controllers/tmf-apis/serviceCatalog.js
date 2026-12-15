@@ -263,12 +263,40 @@ const serviceCatalog = (function() {
         storeClient.validateService(isUpdate ? 'update' : 'create', service, req.user, callback)
     }
 
+    // Active service specs behave as drafts, so they can be removed while no product spec uses them
+    const validateDeletion = function(req, callback) {
+        if (!tmfUtils.isActive(req.prevBody)) {
+            return callback({
+                status: 409,
+                message: 'Only service specs in Active state can be deleted'
+            });
+        }
+
+        tmfUtils.hasReferences([{
+            endpoint: config.endpoints.catalog,
+            path: `/productSpecification?serviceSpecification.id=${req.prevBody.id}`
+        }]).then((referenced) => {
+            if (referenced) {
+                return callback({
+                    status: 409,
+                    message: 'The service spec cannot be deleted because it is used by product specs'
+                });
+            }
+            callback(null);
+        }).catch(() => {
+            callback({
+                status: 500,
+                message: 'It was not possible to check if the service spec is in use'
+            });
+        });
+    };
+
     const validators = {
         GET: [validateRetrieving, lifecycleFilter.prepare],
         POST: [utils.validateLoggedIn, parseBody, validateOwnerSellerPost, validateFields, validateService],
         PATCH: [utils.validateLoggedIn, parseBody, getPrevVersion, validateUpdate, validateOwnerSeller, validateFields, validateService],
         PUT: [utils.methodNotAllowed],
-        DELETE: [utils.methodNotAllowed]
+        DELETE: [utils.validateLoggedIn, getPrevVersion, validateOwnerSeller, validateDeletion]
     };
 
     const checkPermissions = function(req, callback) {

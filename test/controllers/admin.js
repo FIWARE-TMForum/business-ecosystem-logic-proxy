@@ -57,6 +57,13 @@ describe('Admin Controller', () => {
         }
     }
 
+    let complianceValidationCache
+
+    beforeEach(() => {
+        complianceValidationCache = jasmine.createSpyObj('complianceValidationCache', ['lock', 'release', 'getByOwner'])
+        complianceValidationCache.release.and.returnValue(Promise.resolve(true))
+    })
+
     const getAdminInstance = function (axios, uuid, indexes, tmfUtils) {
         if (!indexes) {
             indexes = {
@@ -93,7 +100,10 @@ describe('Admin Controller', () => {
             './../config': config,
             './../lib/utils': utils,
             './../lib/indexes': indexes,
-            './../lib/tmfUtils': tmfUtils
+            './../lib/tmfUtils': tmfUtils,
+            './../lib/complianceValidationCache': {
+                complianceValidationCache: complianceValidationCache
+            }
         }
 
         if (uuid) {
@@ -399,6 +409,7 @@ describe('Admin Controller', () => {
             expect(response.status).toHaveBeenCalledWith(200)
             expect(response.setHeader).toHaveBeenCalledWith('content-type', 'application/json')
             expect(response.json).toHaveBeenCalledWith(respBody)
+            expect(complianceValidationCache.release).toHaveBeenCalledWith('1')
             done()
         })
     }
@@ -552,6 +563,49 @@ describe('Admin Controller', () => {
             expect(axios.request).toHaveBeenCalled()
         }
         testCertificateError(axios, request, 404, "The product spec does not exists", validator, done)
+    })
+
+    it('should not release the compliance validation if the certificate upload fails', (done) => {
+        const axios = jasmine.createSpyObj('axios', ['request'])
+        axios.request.and.callFake((options) => {
+            if (options.method === 'GET') {
+                return Promise.resolve({ status: 200, headers: { 'content-type': 'application/json' }, data: { productSpecCharacteristic: [] } })
+            }
+            return Promise.reject({ response: { status: 500, data: { error: 'Internal error' } } })
+        })
+
+        const request = {
+            headers: [],
+            params: {
+                specId: '1'
+            },
+            user: {
+                partyId: '1234',
+                roles: [{
+                    name: config.roles.admin,
+                }]
+            },
+            apiUrl: '/admin/uploadcertificate/1',
+            method: 'PATCH',
+            body: JSON.stringify({vc: '1234'})
+        }
+
+        const validator = () => {
+            expect(axios.request).toHaveBeenCalledTimes(2)
+            expect(complianceValidationCache.release).not.toHaveBeenCalled()
+        }
+        testCertificateError(axios, request, 500, 'Internal error', validator, done)
+    })
+
+    it('should return the uploaded certificate response even if the compliance validation cannot be released', (done) => {
+        complianceValidationCache.release.and.returnValue(Promise.reject(new Error('Mongo down')))
+
+        testCertificateUpload({
+            partyId: '1234',
+            roles: [{
+                name: config.roles.admin
+            }]
+        }, done)
     })
 
     it('should create a default catalog owned by the operator and persist it as default', (done) => {

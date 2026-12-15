@@ -756,6 +756,24 @@ app.post(
     compliance.requestCertificate
 )
 
+app.get(
+    '/compliance/certificate/:specId',
+    authMiddleware.headerAuthentication,
+    authMiddleware.checkOrganizations,
+    authMiddleware.setPartyObj,
+    failIfNotAuthenticated,
+    compliance.getValidationStatus
+)
+
+app.delete(
+    '/compliance/certificate/:specId',
+    authMiddleware.headerAuthentication,
+    authMiddleware.checkOrganizations,
+    authMiddleware.setPartyObj,
+    failIfNotAuthenticated,
+    compliance.cancelValidation
+)
+
 const adminRegex = new RegExp(`^\/admin\/(.*)\/?$`)
 app.all(adminRegex, authMiddleware.headerAuthentication, authMiddleware.checkOrganizations, authMiddleware.setPartyObj, (req, res) => {
     req.apiUrl = url.parse(req.url).path.substring(config.proxyPrefix.length);
