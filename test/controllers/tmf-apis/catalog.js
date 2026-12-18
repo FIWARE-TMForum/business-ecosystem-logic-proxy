@@ -2188,6 +2188,11 @@ describe('Catalog API', function() {
 
         });
 
+        it('should allow a one-time component at zero', function(done) {
+            const component = { isBundle: false, priceType: 'one time', price: { unit: 'EUR', value: 0 } };
+            validateOfferingPrice(true, true, false, component, null, null, done);
+        });
+
         it('should not run discount validation for a constraint price', function(done) {
             const offeringPrice = {
                 name: 'constraint',
@@ -2226,6 +2231,22 @@ describe('Catalog API', function() {
                 productSpecCharacteristicValue: [{ value: 'ES' }]
             }];
             const relationships = [{ id: 'constraint-1', relationshipType: 'constraint' }];
+
+            it('should allow a configuration profile on a plan with one free component', function(done) {
+                const plan = {
+                    isBundle: true,
+                    prodSpecCharValueUse: valueUses,
+                    bundledPopRelationship: [{ id: 'component-1', href: 'component-1' }]
+                };
+                const component = { id: 'component-1', isBundle: false, priceType: 'one time', price: { unit: 'EUR', value: 0 } };
+                const lookup = nock(SERVER).get('/api/productOfferingPrice')
+                    .query({ id: 'component-1', limit: '1' }).reply(200, [component]);
+
+                validateOfferingPrice(true, true, true, plan, null, null, function() {
+                    expect(lookup.isDone()).toBe(true);
+                    done();
+                });
+            });
 
             it('should reject a plan with its own value uses even when the constraint forbids nothing', function(done) {
                 nock(SERVER).get('/api/productOfferingPrice')
@@ -3196,6 +3217,21 @@ describe('Catalog API', function() {
                 done,
                 config.priceCompSchema
             );
+        });
+
+        it('should use the stored one-time type when changing the price to zero', function(done) {
+            const lookup = nock(serverUrl).get('/api/productOfferingPrice/1').reply(200, {
+                id: '1', isBundle: false, priceType: 'one time', price: { unit: 'EUR', value: 5 }
+            });
+            testUpdateOfferingPrice({ price: { unit: 'EUR', value: '0.00' } }, lookup, true, true, false, null, null, done);
+        });
+
+        it('should reject changing a free component to usage without changing the amount', function(done) {
+            const lookup = nock(serverUrl).get('/api/productOfferingPrice/1').reply(200, {
+                id: '1', isBundle: false, priceType: 'one time', price: { unit: 'EUR', value: 0 }
+            });
+            testUpdateOfferingPrice({ priceType: 'usage' }, lookup, true, true, false, 422,
+                'Price must be either a number or a string representing a number between 0 and 1.000.000.000 and it must follow the ISO 4217 standard', done);
         });
 
         it('should reject changing isBundle when updating an offering price', function(done) {
