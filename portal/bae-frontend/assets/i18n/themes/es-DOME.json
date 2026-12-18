@@ -20,5 +20,8 @@
   "CREATE_OFFER": {
     "_cant_find_cat_title": "Can't find the right category?",
     "_cant_find_cat_text": "Contact our support team at <strong>support&#64;dome-marketplace.eu</strong> and we'll help you classify your product correctly."
+  },
+  "PROFILE": {
+    "_organization_identifier": "VAT number"
   }
 }
