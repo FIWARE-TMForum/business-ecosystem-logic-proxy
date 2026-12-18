@@ -1373,6 +1373,7 @@ describe('Admin Controller', () => {
         config.tenderingEnabled = true
         config.launchValidationEnabled = false
         config.tenderDevButtonsOpenCloseEnabled = false
+        config.sovereigntyAssessmentEnabled = false
     }
 
     it('should persist and return effective feature flags config', (done) => {
@@ -1413,7 +1414,8 @@ describe('Admin Controller', () => {
             quotesEnabled: false,
             tenderingEnabled: true,
             launchValidationEnabled: false,
-            tenderDevButtonsOpenCloseEnabled: false
+            tenderDevButtonsOpenCloseEnabled: false,
+            sovereigntyAssessmentEnabled: false
         }
 
         const response = jasmine.createSpyObj('res', ['status', 'json'])
@@ -1486,7 +1488,8 @@ describe('Admin Controller', () => {
             quotesEnabled: true,
             tenderingEnabled: true,
             launchValidationEnabled: true,
-            tenderDevButtonsOpenCloseEnabled: false
+            tenderDevButtonsOpenCloseEnabled: false,
+            sovereigntyAssessmentEnabled: false
         }
 
         const response = jasmine.createSpyObj('res', ['status', 'json'])

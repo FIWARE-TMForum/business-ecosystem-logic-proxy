@@ -46,7 +46,8 @@ const FEATURE_FLAGS = [
     'quotesEnabled',
     'tenderingEnabled',
     'launchValidationEnabled',
-    'tenderDevButtonsOpenCloseEnabled'
+    'tenderDevButtonsOpenCloseEnabled',
+    'sovereigntyAssessmentEnabled'
 ]
 
 function admin() {

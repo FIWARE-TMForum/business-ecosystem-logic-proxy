@@ -826,6 +826,11 @@ if (!!process.env.BAE_LP_LAUNCH_VALIDATION_ENABLED) {
     config.launchValidationEnabled = process.env.BAE_LP_LAUNCH_VALIDATION_ENABLED == 'true';
 }
 
+config.sovereigntyAssessmentEnabled = false;
+if (!!process.env.BAE_LP_SOVEREIGNTY_ASSESSMENT_ENABLED) {
+    config.sovereigntyAssessmentEnabled = process.env.BAE_LP_SOVEREIGNTY_ASSESSMENT_ENABLED == 'true';
+}
+
 config.operatorId = ''
 config.operatorId = process.env.BAE_LP_OPERATOR_ID || config.operatorId;
 
