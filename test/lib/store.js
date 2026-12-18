@@ -394,8 +394,8 @@ describe('Store Client', function() {
         });
     });
 
-    describe('notifyOrganization', function() {
-        const NOTIFY_PATH = '/charging/api/orderManagement/notify';
+    describe('notifyComplianceValidation', function() {
+        const NOTIFY_PATH = '/charging/api/orderManagement/notify/compliance';
         const ORG_ID = 'urn:ngsi-ld:organization:org-1';
 
         const mockNotify = function(status, response, onBody) {
@@ -416,26 +416,47 @@ describe('Store Client', function() {
                 .reply(status, response);
         };
 
-        it('should send the notification to the given organization', function(done) {
+        it('should send the recipient and the product id and name', function(done) {
             let receivedBody;
-            mockNotify(200, {}, (body) => {
+            mockNotify(200, 'Notification sent successfully', (body) => {
                 receivedBody = body;
             });
 
-            storeClient.notifyOrganization(ORG_ID, 'Subject', '<p>Hi</p>', (err) => {
+            storeClient.notifyComplianceValidation(
+                ORG_ID,
+                { id: 'prod-1', name: 'Product', version: '1.0' },
+                (err, res) => {
+                    expect(err).toBe(null);
+                    expect(res.status).toBe(200);
+                    expect(receivedBody).toEqual({
+                        recipient: ORG_ID,
+                        product: { id: 'prod-1', name: 'Product' }
+                    });
+                    done();
+                }
+            );
+        });
+
+        it('should not send empty product fields', function(done) {
+            let receivedBody;
+            mockNotify(200, 'Notification sent successfully', (body) => {
+                receivedBody = body;
+            });
+
+            storeClient.notifyComplianceValidation(ORG_ID, { id: 'prod-1', name: '' }, (err) => {
                 expect(err).toBe(null);
-                expect(receivedBody).toEqual({ recipient: ORG_ID, subject: 'Subject', message: '<p>Hi</p>' });
+                expect(receivedBody).toEqual({ recipient: ORG_ID, product: { id: 'prod-1' } });
                 done();
             });
         });
 
-        it('should return the backend error when the organization cannot be notified', function(done) {
-            mockNotify(400, { error: 'The organization does not have an email' });
+        it('should return the backend error when the request is invalid', function(done) {
+            mockNotify(400, { error: 'The provided data is not a valid JSON object' });
 
-            storeClient.notifyOrganization(ORG_ID, 'Subject', '<p>Hi</p>', (err) => {
+            storeClient.notifyComplianceValidation(ORG_ID, { id: 'prod-1' }, (err) => {
                 expect(err).toEqual({
                     status: 400,
-                    message: 'The organization does not have an email'
+                    message: 'The provided data is not a valid JSON object'
                 });
                 done();
             });
@@ -444,7 +465,7 @@ describe('Store Client', function() {
         it('should return a generic error when the backend fails', function(done) {
             mockNotify(500);
 
-            storeClient.notifyOrganization(ORG_ID, 'Subject', '<p>Hi</p>', (err) => {
+            storeClient.notifyComplianceValidation(ORG_ID, { id: 'prod-1' }, (err) => {
                 expect(err).toEqual({
                     status: 500,
                     message: 'The server has failed sending the notification'

@@ -20,11 +20,12 @@
 
 const charging = (function() {
     // Endpoints only meant to be called by the proxy itself, never by clients.
-    // notify allows sending emails to any organization and has no auth in the backend.
+    // notify and notify/compliance send emails to any organization (and to the compliance
+    // team) and have no auth in the backend.
     // notify/configured is the public contact-us channel and must stay reachable
     const isPrivatePath = function(path) {
         return path.indexOf('api/ordermanagement/orders/refund') >= 0 ||
-            /api\/ordermanagement\/notify\/?$/.test(path);
+            /api\/ordermanagement\/notify(\/compliance)?\/?$/.test(path);
     };
 
     const normalizePath = function(apiUrl) {

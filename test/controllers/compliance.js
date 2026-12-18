@@ -62,8 +62,8 @@ describe('Compliance controller', function() {
         };
 
         const storeClient = opts.storeClient || {
-            notifyOrganization: jasmine.createSpy('notifyOrganization').and.callFake(
-                (recipient, subject, message, callback) => callback(null, { status: 200 })
+            notifyComplianceValidation: jasmine.createSpy('notifyComplianceValidation').and.callFake(
+                (recipient, product, callback) => callback(null, { status: 200 })
             )
         };
 
@@ -148,7 +148,7 @@ describe('Compliance controller', function() {
             });
             expect(axios.request).not.toHaveBeenCalled();
             expect(cache.lock).not.toHaveBeenCalled();
-            expect(storeClient.notifyOrganization).not.toHaveBeenCalled();
+            expect(storeClient.notifyComplianceValidation).not.toHaveBeenCalled();
         });
 
         it('should return 400 when body is invalid', async function() {
@@ -281,38 +281,17 @@ describe('Compliance controller', function() {
 
             await controller.requestCertificate({ user: ownerUser(), body: '{"id":"prod-1"}' }, res);
 
-            expect(storeClient.notifyOrganization).toHaveBeenCalledWith(
+            expect(storeClient.notifyComplianceValidation).toHaveBeenCalledWith(
                 OWNER_PARTY,
-                'Compliance profile validation requested',
-                jasmine.any(String),
+                { id: 'prod-1', name: 'Stored spec' },
                 jasmine.any(Function)
             );
-
-            const message = storeClient.notifyOrganization.calls.mostRecent().args[2];
-            expect(message).toContain('Stored spec');
-            expect(message).toContain('1.0');
-            expect(message).toContain('prod-1');
-        });
-
-        it('should escape the product information included in the notification', async function() {
-            const spec = Object.assign({}, storedSpec, { name: 'My <b>product</b> & "co"' });
-            const axios = {
-                request: jasmine.createSpy('request').and.returnValue(Promise.resolve({ data: spec }))
-            };
-            const { controller, storeClient } = getController({ axios });
-            const res = getResponse();
-
-            await controller.requestCertificate({ user: ownerUser(), body: '{"id":"prod-1"}' }, res);
-
-            const message = storeClient.notifyOrganization.calls.mostRecent().args[2];
-            expect(message).toContain('My &lt;b&gt;product&lt;/b&gt; &amp; &quot;co&quot;');
-            expect(message).not.toContain('<b>product</b>');
         });
 
         it('should not wait for the notification to answer the provider', async function() {
             const storeClient = {
                 // The callback is never called
-                notifyOrganization: jasmine.createSpy('notifyOrganization')
+                notifyComplianceValidation: jasmine.createSpy('notifyComplianceValidation')
             };
             const { controller } = getController({ storeClient });
             const res = getResponse();
@@ -325,8 +304,8 @@ describe('Compliance controller', function() {
 
         it('should return the validation response if the notification fails', async function() {
             const storeClient = {
-                notifyOrganization: jasmine.createSpy('notifyOrganization').and.callFake(
-                    (recipient, subject, message, callback) => callback({ status: 400, message: 'No email' })
+                notifyComplianceValidation: jasmine.createSpy('notifyComplianceValidation').and.callFake(
+                    (recipient, product, callback) => callback({ status: 400, message: 'No email' })
                 )
             };
             const { controller, cache } = getController({ storeClient });
@@ -335,7 +314,7 @@ describe('Compliance controller', function() {
             await controller.requestCertificate({ user: ownerUser(), body: '{"id":"prod-1"}' }, res);
             await flushPromises();
 
-            expect(storeClient.notifyOrganization).toHaveBeenCalled();
+            expect(storeClient.notifyComplianceValidation).toHaveBeenCalled();
             expect(cache.release).not.toHaveBeenCalled();
             expect(res.status.calls.count()).toBe(1);
             expect(res.status).toHaveBeenCalledWith(201);
@@ -344,7 +323,7 @@ describe('Compliance controller', function() {
 
         it('should return the validation response if the notification throws synchronously', async function() {
             const storeClient = {
-                notifyOrganization: jasmine.createSpy('notifyOrganization').and.throwError('boom')
+                notifyComplianceValidation: jasmine.createSpy('notifyComplianceValidation').and.throwError('boom')
             };
             const { controller } = getController({ storeClient });
             const res = getResponse();
@@ -368,7 +347,7 @@ describe('Compliance controller', function() {
             await controller.requestCertificate({ user: ownerUser(), body: '{"id":"prod-1"}' }, res);
 
             expect(cache.release).toHaveBeenCalledWith('prod-1');
-            expect(storeClient.notifyOrganization).not.toHaveBeenCalled();
+            expect(storeClient.notifyComplianceValidation).not.toHaveBeenCalled();
             expect(res.status).toHaveBeenCalledWith(422);
             expect(res.json).toHaveBeenCalledWith({ error: 'Invalid compliance request' });
         });

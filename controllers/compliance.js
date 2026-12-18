@@ -91,58 +91,27 @@ const compliance = (function() {
         });
     };
 
-    const VALIDATION_REQUESTED_SUBJECT = 'Compliance profile validation requested';
-
-    const escapeHtml = function(value) {
-        return String(value == null ? '' : value)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    };
-
-    // The email is sent as-is by the charging backend, so every value is escaped here
-    const buildValidationRequestedMessage = function(productSpecification, requestedAt) {
+    // Best effort: the notification is never awaited and any failure is only logged,
+    // so it cannot block or alter the validation response. The backend emails both the
+    // compliance team and the provider
+    const notifyProvider = function(requestId, partyId, productSpecification) {
         const spec = productSpecification || {};
-        const rows = [
-            ['Product name', spec.name],
-            ['Version', spec.version],
-            ['Product specification ID', spec.id],
-            ['Requested at', requestedAt.toISOString()]
-        ]
-            .filter((row) => row[1] != null && String(row[1]).length > 0)
-            .map((row) => `<li><strong>${escapeHtml(row[0])}:</strong> ${escapeHtml(row[1])}</li>`)
-            .join('');
 
-        const productName = spec.name ? ` for <strong>${escapeHtml(spec.name)}</strong>` : '';
-
-        return [
-            `<p>We have received your request to validate the compliance profile${productName}.</p>`,
-            `<ul>${rows}</ul>`,
-            '<p>The validation is now in progress. You will be able to check its status in the marketplace, ',
-            'and no new validation can be requested for this product until the current one finishes.</p>'
-        ].join('');
-    };
-
-    // Best effort: the provider email is never awaited and any failure is only logged,
-    // so it cannot block or alter the validation response
-    const notifyProvider = function(requestId, partyId, productSpecification, requestedAt) {
         new Promise((resolve, reject) => {
-            storeClient.notifyOrganization(
+            storeClient.notifyComplianceValidation(
                 partyId,
-                VALIDATION_REQUESTED_SUBJECT,
-                buildValidationRequestedMessage(productSpecification, requestedAt),
-                (err) => (err ? reject(err) : resolve())
+                { id: spec.id, name: spec.name },
+                (err, response) => (err ? reject(err) : resolve(response))
             );
         })
-            .then(() => {
-                logger.info(`[${requestId}] Compliance validation notification sent to ${partyId}`);
+            .then((response) => {
+                const result = response && response.body != null ? ` ${serializeForLog(response.body)}` : '';
+                logger.info(`[${requestId}] Compliance validation notification sent for ${partyId}:${result}`);
             })
             .catch((err) => {
                 const status = err && err.status ? ` status=${err.status}` : '';
                 logger.warn(
-                    `[${requestId}] Error sending compliance validation notification to ${partyId}:${status} ${err && err.message}`
+                    `[${requestId}] Error sending compliance validation notification for ${partyId}:${status} ${err && err.message}`
                 );
             });
     };
@@ -226,7 +195,7 @@ const compliance = (function() {
                 `[${requestId}] Compliance response headers keys=${serializeForLog(response && response.headers ? Object.keys(response.headers) : [])}`
             );
 
-            notifyProvider(requestId, req.user.partyId, productSpecification, new Date());
+            notifyProvider(requestId, req.user.partyId, productSpecification);
 
             return res.status(response.status).json(response.body);
         } catch (err) {
