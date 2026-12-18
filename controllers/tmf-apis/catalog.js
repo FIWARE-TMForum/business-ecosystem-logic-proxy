@@ -2222,7 +2222,12 @@ const catalog = (function() {
             })
         }
 
-        if (offerPrice && offerPrice.price && !tmfUtils.isValidPrice(offerPrice.price.value, offerPrice.price.unit)) {
+        // A type-only PATCH must also validate the stored price.
+        const price = offerPrice.priceType !== undefined
+            ? getEffectiveField(offerPrice, previousBody, 'price')
+            : offerPrice.price;
+        if (price && !(tmfUtils.isValidPrice(price.value, price.unit) ||
+            tmfUtils.isFree({ ...previousBody, ...offerPrice }))) {
             return callback({
                 status: 422,
                 message: 'Price must be either a number or a string representing a number between 0 and 1.000.000.000 and it must follow the ISO 4217 standard'
