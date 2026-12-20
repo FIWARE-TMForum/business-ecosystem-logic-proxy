@@ -1513,6 +1513,40 @@ describe('Ordering API', function() {
                 );
             });
 
+            ['inProgress', 'failed', 'completed'].forEach(function(otherState) {
+                it('notifies Charging once when items complete and another item is ' + otherState, function(done) {
+                    const item = (id, state) => ({ id, state, product: { relatedParty: [] } });
+                    const previous = [item('a', 'inProgress'), item('b', otherState), item('c', 'inProgress')];
+                    const updated = [item('a', 'completed'), item('b', otherState), item('c', 'completed')];
+                    const storeClient = jasmine.createSpyObj('storeClient', ['notifyOrderCompleted']);
+                    storeClient.notifyOrderCompleted.and.callFake((id, user, callback) => callback(null));
+                    const api = getOrderingAPI({ storeClient }, {
+                        hasPartyRole: (req, parties, role) => role === config.roles.seller
+                    }, {
+                        validateLoggedIn: validateLoggedOk,
+                        updateBody: (req, body) => { req.body = body; },
+                        updateResponseBody: () => {}
+                    });
+                    const req = {
+                        method: 'PATCH', apiUrl: '/ordering/productOrder/7', user: { partyId: 'seller' },
+                        body: JSON.stringify({ productOrderItem: updated })
+                    };
+                    nock(SERVER).get('/api/productOrder/7').reply(200, {
+                        id: '7', relatedParty: [], productOrderItem: previous
+                    });
+                    api.checkPermissions(req, function(err) {
+                        expect(err).toBeFalsy();
+                        const body = { ...req.body, id: '7', relatedParty: [] };
+                        api.executePostValidation({ ...req, body }, function(error) {
+                            expect(error).toBeFalsy();
+                            expect(storeClient.notifyOrderCompleted.calls.count()).toBe(1);
+                            expect(storeClient.notifyOrderCompleted).toHaveBeenCalledWith('7', req.user, jasmine.any(Function));
+                            done();
+                        });
+                    });
+                });
+            });
+
             it('should include the items that belong to another sellers', function(done) {
                 const previousOrderItems = [
                     { id: 1, state: 'inProgress', name: 'Product1', product: { relatedParty: [] } },
@@ -2003,6 +2037,18 @@ describe('Ordering API', function() {
 
         it('should not fail and not filter items when the user is customer (PUT)', function(done) {
             notFilterItemsUserIsCustomer('PUT', done);
+        });
+
+        it('does not notify again when a note is added to a completed order', function(done) {
+            const storeClient = jasmine.createSpyObj('storeClient', ['notifyOrderCompleted']);
+            storeClient.notifyOrderCompleted.and.callFake((...args) => args.pop()(null));
+            const api = getOrderingAPI({ storeClient }, { hasPartyRole: () => true }, { updateResponseBody: () => {} });
+            const body = { id: '7', state: 'completed', productOrderItem: [], relatedParty: [] };
+            api.executePostValidation({ method: 'PATCH', body, reqBody: JSON.stringify({ note: [] }) }, function(err) {
+                expect(err).toBeFalsy();
+                expect(storeClient.notifyOrderCompleted).not.toHaveBeenCalled();
+                done();
+            });
         });
 
         it('should not fail and not filter items when the user is customer (PATCH)', function(done) {
