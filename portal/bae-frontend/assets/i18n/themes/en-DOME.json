@@ -19,7 +19,8 @@
   },
   "CREATE_OFFER": {
     "_cant_find_cat_title": "Can't find the right category?",
-    "_cant_find_cat_text": "Contact our support team at <strong>support&#64;dome-marketplace.eu</strong> and we'll help you classify your product correctly."
+    "_cant_find_cat_text": "Contact our support team at <strong>support&#64;dome-marketplace.eu</strong> and we'll help you classify your product correctly.",
+    "_billing_engine_desc": "DOME will calculate the billing value internally using the price model definition, but the platform allows the usage of an external billing engine if available as REST API."
   },
   "PROFILE": {
     "_organization_identifier": "VAT number"
