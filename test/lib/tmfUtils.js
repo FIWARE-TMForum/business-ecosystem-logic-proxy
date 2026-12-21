@@ -986,6 +986,28 @@ describe('TMF Utils', function() {
 
     describe('Methods: validateOfferingPrice', function(){
 
+        it('should accept zero separately from positive prices for one-time components', function() {
+            const tmfUtils = getTmfUtils();
+            for (const value of [0, '0', '0.00']) {
+                const price = { unit: 'EUR', value };
+                expect(tmfUtils.isValidPrice(value, price.unit)).toBe(false);
+                expect(tmfUtils.isFree({ isBundle: false, priceType: 'one time', price })).toBe(true);
+            }
+        });
+
+        it('should reject plans, other price types and invalid free prices', function() {
+            const tmfUtils = getTmfUtils();
+            const component = { isBundle: false, priceType: 'one time', price: { unit: 'EUR', value: 0 } };
+            expect(tmfUtils.isFree({ ...component, isBundle: true })).toBe(false);
+            for (const priceType of ['recurring', 'recurring-prepaid', 'usage', 'discount', 'constraint']) {
+                expect(tmfUtils.isFree({ ...component, priceType })).toBe(false);
+            }
+            for (const value of [null, false, '', '0e0', '0_0', '-0', -1, 0.01]) {
+                expect(tmfUtils.isFree({ ...component, price: { unit: 'EUR', value } })).toBe(false);
+            }
+            expect(tmfUtils.isFree({ ...component, price: { unit: 'INVALID', value: 0 } })).toBe(false);
+        });
+
         it('should return true if the price is a number and is correctly set following ISO 4217 standard', function(){
             const tmfUtils = getTmfUtils();
             const price = 4.99

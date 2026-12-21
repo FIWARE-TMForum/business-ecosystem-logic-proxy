@@ -52,6 +52,10 @@ const PRICE_COMPONENT_QUERY_BATCH_SIZE = 10;
 const PRICE_PLAN_QUERY_PAGE_SIZE = 100;
 const CATALOG_OFFERINGS_PAGE_SIZE = 100;
 const CONSTRAINT_PRICE_TYPE = 'constraint';
+const INVALID_FREE_PLAN = {
+    status: 422,
+    message: 'A one-time charge of 0 must be the only component in the price plan.'
+};
 
 // Validator to check user permissions for accessing TMForum resources
 const catalog = (function() {
@@ -1968,7 +1972,7 @@ const catalog = (function() {
         return { constraintValueUses: getCharValueUses(constraintPrice) };
     }
 
-    const validatePricePlanComponents = async function(priceComponentRefs, constraintValueUses) {
+    const validatePricePlanComponents = async function(priceComponentRefs, constraintValueUses, { singlePlan = true } = {}) {
         if (!Array.isArray(priceComponentRefs) || priceComponentRefs.length === 0) {
             return null;
         }
@@ -2015,6 +2019,10 @@ const catalog = (function() {
                 };
             }
 
+            if (singlePlan && priceComponentRefs.length > 1 && tmfUtils.isFree(priceComponent)) {
+                return INVALID_FREE_PLAN;
+            }
+
             if (!isPriceAllowedByConstraint(priceComponent, constraintValueUses)) {
                 return {
                     status: 422,
@@ -2059,12 +2067,9 @@ const catalog = (function() {
         return null;
     }
 
-    const validatePriceComponent = async function(offerPrice, previousBody) {
-        if (!previousBody || offerPrice.prodSpecCharValueUse === undefined) {
-            return null;
-        }
-
-        if (getCharValueUses(offerPrice).length === 0) {
+    const validatePriceComponent = async function(offerPrice, previousBody, isFree) {
+        const checkConstraints = getCharValueUses(offerPrice).length > 0;
+        if (!isFree && !checkConstraints) {
             return null;
         }
 
@@ -2088,6 +2093,13 @@ const catalog = (function() {
             const constraintPriceRefs = [];
             const constraintPriceIds = [];
             for (const pricePlan of pricePlans) {
+                if (isFree && pricePlan.bundledPopRelationship?.length > 1) {
+                    return INVALID_FREE_PLAN;
+                }
+                if (!checkConstraints) {
+                    continue;
+                }
+
                 const constraintRef = getUniqueConstraintRef(pricePlan);
                 if (constraintRef.error) {
                     return constraintRef.error;
@@ -2193,7 +2205,8 @@ const catalog = (function() {
 
             const validationError = await validatePricePlanComponents(
                 priceComponentRefs,
-                constraintValueUses
+                constraintValueUses,
+                { singlePlan: false }
             );
             if (validationError) {
                 return validationError;
@@ -2222,7 +2235,12 @@ const catalog = (function() {
             })
         }
 
-        if (offerPrice && offerPrice.price && !tmfUtils.isValidPrice(offerPrice.price.value, offerPrice.price.unit)) {
+        // A type-only PATCH must also validate the stored price.
+        const price = offerPrice.priceType !== undefined
+            ? getEffectiveField(offerPrice, previousBody, 'price')
+            : offerPrice.price;
+        const isFree = price && tmfUtils.isFree({ ...previousBody, ...offerPrice });
+        if (price && !(tmfUtils.isValidPrice(price.value, price.unit) || isFree)) {
             return callback({
                 status: 422,
                 message: 'Price must be either a number or a string representing a number between 0 and 1.000.000.000 and it must follow the ISO 4217 standard'
@@ -2248,8 +2266,8 @@ const catalog = (function() {
             validationError = await validatePricePlan(offerPrice, previousBody);
         } else if (String(effectivePriceTypeValue || '').toLowerCase() === CONSTRAINT_PRICE_TYPE) {
             validationError = await validateConstraintPrice(offerPrice, previousBody);
-        } else if (previousBody && offerPrice.prodSpecCharValueUse !== undefined) { // since price discount doesn't have "prodSpecCharValueUse" it will not enter in this condition
-            validationError = await validatePriceComponent(offerPrice, previousBody);
+        } else if (previousBody && (isFree || offerPrice.prodSpecCharValueUse !== undefined)) { // since price discount doesn't have "prodSpecCharValueUse" it will not enter in this condition
+            validationError = await validatePriceComponent(offerPrice, previousBody, isFree);
         }
 
         if (validationError) {

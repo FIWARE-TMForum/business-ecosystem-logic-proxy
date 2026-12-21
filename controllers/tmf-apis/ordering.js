@@ -379,6 +379,9 @@ const ordering = (function() {
                         } else {
                             // If no errors, the state can be updated!
                             // If there is no "if", previous item state could be updated to undefined instead of not having it, so it causes problems in testing.
+                            if (updatedItem.state === 'completed' && previousOrderItem.state !== 'completed') {
+                                req.extraData = { itemCompleted: true };
+                            }
                             if(updatedItem.state){
                                 previousOrderItem['state'] = updatedItem['state'];
                             }
@@ -740,7 +743,7 @@ const ordering = (function() {
             tasks.push(notifyOrder.bind(this, req));
             async.series(tasks, callback);
         } else if (req.method === 'PATCH') {
-            if (req.body.state && req.body.state.toLowerCase() === 'completed') {
+            if (req.extraData?.itemCompleted) {
                 console.log('Making the notification call')
                 notifyOrderCompleted(req, () => {
                     filterOrderItems(req, callback);
