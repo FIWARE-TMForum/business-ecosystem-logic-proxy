@@ -172,10 +172,11 @@ app.use(function(req, res, next) {
     res.header('Access-Control-Allow-Origin', '*');
     res.header('Access-Control-Allow-Methods', 'HEAD, POST, GET, PATCH, PUT, OPTIONS, DELETE');
     res.header('Access-Control-Allow-Headers', 'origin, content-type, X-Auth-Token, Tenant-ID, Authorization, X-Organization, x-terms-accepted, ' + filteredPagination.TOKEN_HEADER_LOWER);
-    res.header('Access-Control-Expose-Headers', filteredPagination.TOKEN_HEADER_LOWER);
+    const exposedHeaders = [filteredPagination.TOKEN_HEADER_LOWER, 'x-total-count'];
     if (config.corsExposeRedirect) {
-        res.header('Access-Control-Expose-Headers', 'X-Redirect-URL');
+        exposedHeaders.push('X-Redirect-URL');
     }
+    res.header('Access-Control-Expose-Headers', exposedHeaders.join(', '));
 
     if (req.method == 'OPTIONS') {
         utils.log(logger, 'debug', req, 'CORS request');
