@@ -79,6 +79,7 @@ const INVALID_S_API = 'Error getting service specification through the API'
 const INVALID_R_API = 'Error getting resource specification through the API'
 const INVALID_CHARACTERISTIC_REMOVAL = 'Product specification characteristics can only be removed from active product specifications'
 const INVALID_PRICE_PLAN_CONSTRAINT_PROFILE = 'A price plan with prodSpecCharValueUse cannot reference a constraint';
+const INVALID_FREE_PLAN = 'A one-time charge of 0 must be the only component in the price plan.';
 const INVALID_PRODUCT_CHARACTERISTICS = 'Invalid product spec characteristics';
 const INVALID_PRODUCT_IMAGE_TYPE = 'Product profile picture must use a valid image format (SVG, PNG, JPEG or GIF)';
 const COMPLIANCE_CERTIFICATE = 'Y2VydGlmaWNhdGU=';
@@ -2193,6 +2194,21 @@ describe('Catalog API', function() {
             validateOfferingPrice(true, true, false, component, null, null, done);
         });
 
+        [
+            ['one time', 0, 'recurring', 10],
+            ['one time', 10, 'one time', '0.00'],
+            ['one time', 0, 'one time', 0]
+        ].forEach(([firstType, firstPrice, secondType, secondPrice]) => {
+            it(`should reject a plan mixing ${firstType} ${firstPrice} and ${secondType} ${secondPrice}`, function(done) {
+                const plan = { isBundle: true, bundledPopRelationship: [{ id: 'a' }, { id: 'b' }] };
+                nock(SERVER).get('/api/productOfferingPrice').query({ id: 'a,b', limit: '2' }).reply(200, [
+                    { id: 'a', isBundle: false, priceType: firstType, price: { unit: 'EUR', value: firstPrice } },
+                    { id: 'b', isBundle: false, priceType: secondType, price: { unit: 'EUR', value: secondPrice } }
+                ]);
+                validateOfferingPrice(true, true, true, plan, 422, INVALID_FREE_PLAN, done);
+            });
+        });
+
         it('should not run discount validation for a constraint price', function(done) {
             const offeringPrice = {
                 name: 'constraint',
@@ -3220,10 +3236,35 @@ describe('Catalog API', function() {
         });
 
         it('should use the stored one-time type when changing the price to zero', function(done) {
-            const lookup = nock(serverUrl).get('/api/productOfferingPrice/1').reply(200, {
-                id: '1', isBundle: false, priceType: 'one time', price: { unit: 'EUR', value: 5 }
-            });
+            const lookup = nock(serverUrl).get('/api/productOfferingPrice/1')
+                .reply(200, { id: '1', isBundle: false, priceType: 'one time', price: { unit: 'EUR', value: 5 } })
+                .get('/api/productOfferingPrice')
+                .query({ 'bundledPopRelationship.id': '1', limit: '100', offset: '0' })
+                .reply(200, [{ isBundle: true, bundledPopRelationship: [{ id: '1' }] }]);
             testUpdateOfferingPrice({ price: { unit: 'EUR', value: '0.00' } }, lookup, true, true, false, null, null, done);
+        });
+
+        it('should reject setting a component to zero if any of its plans has other components', function(done) {
+            const lookup = nock(serverUrl).get('/api/productOfferingPrice/1')
+                .reply(200, { id: '1', isBundle: false, priceType: 'one time', price: { unit: 'EUR', value: 5 } })
+                .get('/api/productOfferingPrice')
+                .query({ 'bundledPopRelationship.id': '1', limit: '100', offset: '0' })
+                .reply(200, [
+                    { isBundle: true, bundledPopRelationship: [{ id: '1' }] },
+                    { isBundle: true, bundledPopRelationship: [{ id: '1' }, { id: '2' }] }
+                ]);
+            testUpdateOfferingPrice({ price: { unit: 'EUR', value: 0 } }, lookup, true, true, false, 422, INVALID_FREE_PLAN, done);
+        });
+
+        it('should reject adding a component to a free plan', function(done) {
+            const lookup = nock(serverUrl).get('/api/productOfferingPrice/1')
+                .reply(200, { id: '1', isBundle: true, bundledPopRelationship: [{ id: 'a' }] })
+                .get('/api/productOfferingPrice').query({ id: 'a,b', limit: '2' }).reply(200, [
+                    { id: 'a', isBundle: false, priceType: 'one time', price: { unit: 'EUR', value: 0 } },
+                    { id: 'b', isBundle: false, priceType: 'usage', price: { unit: 'EUR', value: 10 } }
+                ]);
+            const patch = { bundledPopRelationship: [{ id: 'a' }, { id: 'b' }] };
+            testUpdateOfferingPrice(patch, lookup, true, true, true, 422, INVALID_FREE_PLAN, done);
         });
 
         it('should reject changing a free component to usage without changing the amount', function(done) {
@@ -3334,6 +3375,22 @@ describe('Catalog API', function() {
                     testUpdateOfferingPrice(testCase.patch, priceRequests, true, true, true, null, null, done);
                 });
             });
+        });
+
+        it('should allow a free plan and a paid plan to share a constraint', function(done) {
+            const lookup = nock(serverUrl).get('/api/productOfferingPrice/1')
+                .reply(200, { id: '1', isBundle: false, priceType: 'constraint' })
+                .get('/api/productOfferingPrice').query({ 'popRelationship.id': '1', limit: '100', offset: '0' })
+                .reply(200, ['a', 'b'].map(id => ({
+                    isBundle: true, bundledPopRelationship: [{ id }],
+                    popRelationship: [{ id: '1', relationshipType: 'constraint' }]
+                })))
+                .get('/api/productOfferingPrice').query({ id: 'a,b', limit: '2' }).reply(200, [
+                    { id: 'a', isBundle: false, priceType: 'one time', price: { unit: 'EUR', value: 0 } },
+                    { id: 'b', isBundle: false, priceType: 'one time', price: { unit: 'EUR', value: 10 } }
+                ]);
+            const patch = { prodSpecCharValueUse: [{ name: 'country', productSpecCharacteristicValue: [{ value: 'ES' }] }] };
+            testUpdateOfferingPrice(patch, lookup, true, true, true, null, null, done);
         });
 
         it('should reject a partial constraint update that forbids an existing component value', function(done) {
