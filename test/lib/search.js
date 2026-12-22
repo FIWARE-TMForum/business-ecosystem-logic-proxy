@@ -52,7 +52,7 @@ describe('Search client', () => {
         }]));
 
         const client = searchClient({})
-        client.search(keyword, categories, {}).then((ids) => {
+        client.search(keyword, categories, {}).then(({ hits: ids }) => {
             expect(ids).toEqual([{
                 id: 'testid'
             }])
@@ -132,7 +132,7 @@ describe('Search client', () => {
             post: axios
         })
 
-        client.search('testkey', '', {}, 'urn:ngsi-ld:organization:provider').then((ids) => {
+        client.search('testkey', '', {}, 'urn:ngsi-ld:organization:provider').then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             expect(axios).toHaveBeenCalledWith('http://search.com/api/SearchProduct/testkey', {
@@ -153,7 +153,7 @@ describe('Search client', () => {
             post: axios
         })
 
-        client.search(null, '', {}, 'urn:ngsi-ld:organization:provider').then((ids) => {
+        client.search(null, '', {}, 'urn:ngsi-ld:organization:provider').then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             expect(axios).toHaveBeenCalledWith('http://search.com/api/SearchProduct', {
@@ -174,7 +174,7 @@ describe('Search client', () => {
             post: axios
         })
 
-        client.search('test', '', {offset: 10, pageSize: 10}).then((ids) => {
+        client.search('test', '', {offset: 10, pageSize: 10}).then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             let url = 'http://search.com/api/SearchProduct/test?page=1&size=10'
@@ -195,7 +195,7 @@ describe('Search client', () => {
             post: axios
         })
 
-        client.search(null, '', {offset: 20, pageSize: 10}).then((ids) => {
+        client.search(null, '', {offset: 20, pageSize: 10}).then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             let url = 'http://search.com/api/SearchProduct?page=2&size=10'
@@ -216,7 +216,7 @@ describe('Search client', () => {
             post: axios
         })
 
-        client.search('testkey', '', {offset: 6, pageSize: 6, sort: 'name'}).then((ids) => {
+        client.search('testkey', '', {offset: 6, pageSize: 6, sort: 'name'}).then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             let url = 'http://search.com/api/SearchProduct/testkey?sort=productOfferingName,asc&page=1&size=6'
@@ -239,7 +239,7 @@ describe('Search client', () => {
 
         config.searchUrl = 'http://updated-search.com'
 
-        client.search('testkey', '', {}).then((ids) => {
+        client.search('testkey', '', {}).then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             let url = 'http://updated-search.com/api/SearchProduct/testkey'
@@ -264,7 +264,7 @@ describe('Search client', () => {
 
         config.useQueryKeyword = true
 
-        client.search('testkey', '', {offset: 6, pageSize: 6, sort: 'name'}).then((ids) => {
+        client.search('testkey', '', {offset: 6, pageSize: 6, sort: 'name'}).then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             let url = 'http://search.com/api/SearchProduct?query=testkey&sort=productOfferingName,asc&page=1&size=6'
@@ -287,7 +287,7 @@ describe('Search client', () => {
             post: axios
         })
 
-        client.search('testkey', '', {offset: 0, pageSize: 6, sort: 'lastUpdate'}).then((ids) => {
+        client.search('testkey', '', {offset: 0, pageSize: 6, sort: 'lastUpdate'}).then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             let url = 'http://search.com/api/SearchProduct/testkey?sort=productOfferingLastUpdate,asc&page=0&size=6'
@@ -308,7 +308,7 @@ describe('Search client', () => {
             post: axios
         })
 
-        client.search('testkey', '', {offset: 0, pageSize: 6, sort: '-lastUpdate'}).then((ids) => {
+        client.search('testkey', '', {offset: 0, pageSize: 6, sort: '-lastUpdate'}).then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             let url = 'http://search.com/api/SearchProduct/testkey?sort=productOfferingLastUpdate,desc&page=0&size=6'
@@ -331,7 +331,7 @@ describe('Search client', () => {
             post: axios
         })
 
-        client.searchCatalog('testkey', {offset: 12, pageSize: 6}).then((ids) => {
+        client.searchCatalog('testkey', {offset: 12, pageSize: 6}).then(({ hits: ids }) => {
             expect(ids).toEqual([{
                 id: 'catalog-1'
             }])
@@ -352,7 +352,7 @@ describe('Search client', () => {
             post: axios
         })
 
-        client.searchCatalog('testkey', {}).then((ids) => {
+        client.searchCatalog('testkey', {}).then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             let url = 'http://search.com/api/SearchCatalog/testkey'
@@ -373,7 +373,7 @@ describe('Search client', () => {
 
         config.useQueryKeyword = true
 
-        client.searchCatalog('testkey', {offset: 12, pageSize: 6}).then((ids) => {
+        client.searchCatalog('testkey', {offset: 12, pageSize: 6}).then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             let url = 'http://search.com/api/SearchCatalog?query=testkey&page=2&size=6'
@@ -400,7 +400,7 @@ describe('Search client', () => {
             categories: ['IaaS'],
             countries: ['ES'],
             complianceLevels: ['Baseline']
-        }, {offset: 12, pageSize: 6}).then((ids) => {
+        }, {offset: 12, pageSize: 6}).then(({ hits: ids }) => {
             expect(ids).toEqual([{
                 id: 'org-1'
             }])
@@ -425,7 +425,7 @@ describe('Search client', () => {
             post: axios
         })
 
-        client.searchOrganizations({}, {}, true).then((ids) => {
+        client.searchOrganizations({}, {}, true).then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             let url = 'http://search.com/api/searchOrganizations?considerAllOrgs=true'
@@ -448,7 +448,7 @@ describe('Search client', () => {
             post: axios
         })
 
-        client.searchOrganizations(null, {offset: 12, pageSize: 6}, false, 'testkey').then((ids) => {
+        client.searchOrganizations(null, {offset: 12, pageSize: 6}, false, 'testkey').then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             let url = 'http://search.com/api/searchOrganizations/testkey?page=2&size=6&considerAllOrgs=false'
@@ -473,7 +473,7 @@ describe('Search client', () => {
 
         config.useQueryKeyword = true
 
-        client.searchOrganizations(null, {offset: 12, pageSize: 6}, true, 'testkey').then((ids) => {
+        client.searchOrganizations(null, {offset: 12, pageSize: 6}, true, 'testkey').then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             let url = 'http://search.com/api/searchOrganizations?query=testkey&page=2&size=6&considerAllOrgs=true'
@@ -498,7 +498,7 @@ describe('Search client', () => {
             post: axios
         })
 
-        client.searchOrganizations(null, {}).then((ids) => {
+        client.searchOrganizations(null, {}).then(({ hits: ids }) => {
             expect(ids).toEqual([])
 
             let url = 'http://search.com/api/searchOrganizations?considerAllOrgs=false'
@@ -509,5 +509,35 @@ describe('Search client', () => {
             })
             done()
         })
+    })
+
+    const testTotal = (method, args, expPath, headers, expTotal, done) => {
+        nock(searchUrl).post(expPath).reply(200, JSON.stringify([{ id: 'testid' }]), headers)
+
+        searchClient({})[method](...args).then((result) => {
+            expect(result.hits).toEqual([{ id: 'testid' }])
+            expect(result.total).toEqual(expTotal)
+            done()
+        })
+    }
+
+    it('should return the product search total sent by the engine', (done) => {
+        testTotal('search', ['test', null, {}], '/api/SearchProduct/test', { 'X-Total-Count': '37' }, 37, done)
+    })
+
+    it('should return the catalog search total sent by the engine', (done) => {
+        testTotal('searchCatalog', ['test', {}], '/api/SearchCatalog/test', { 'X-Total-Count': '5' }, 5, done)
+    })
+
+    it('should return the organization search total sent by the engine', (done) => {
+        testTotal('searchOrganizations', [null, {}], '/api/searchOrganizations?considerAllOrgs=false', { 'X-Total-Count': '0' }, 0, done)
+    })
+
+    it('should not return a total when the engine does not send one', (done) => {
+        testTotal('searchOrganizations', [null, {}], '/api/searchOrganizations?considerAllOrgs=false', {}, undefined, done)
+    })
+
+    it('should ignore an invalid engine total', (done) => {
+        testTotal('search', ['test', null, {}], '/api/SearchProduct/test', { 'X-Total-Count': 'many' }, undefined, done)
     })
 })

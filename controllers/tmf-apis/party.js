@@ -106,7 +106,7 @@ const party = (function() {
     }
 
     const rewriteOrganizationQueryFromSearch = function(req, result) {
-        const ids = result.map((hit) => {
+        const ids = result.hits.map((hit) => {
             return hit.id
         }).filter((id) => {
             return id != null
@@ -137,6 +137,8 @@ const party = (function() {
 
         req.query = query
         req.apiUrl = '/' + config.endpoints.party.path + '/organization?' + params.toString().replace(/%2C/g, ',')
+        // The TMF count only covers the ids of this page, the engine knows the real total
+        req.searchTotalCount = result.total
     }
 
     const normalizeCatalogError = function(err) {

@@ -96,7 +96,7 @@ describe('Party API', function() {
         const searchStub = search || {
             searchEngine: {
                 searchOrganizations: function() {
-                    return Promise.resolve([]);
+                    return Promise.resolve({ hits: [] });
                 }
             }
         };
@@ -172,10 +172,10 @@ describe('Party API', function() {
                 const searchConfig = Object.assign({}, config, {
                     searchUrl: 'http://search.com'
                 });
-                const searchOrganizations = jasmine.createSpy('searchOrganizations').and.returnValue(Promise.resolve([
+                const searchOrganizations = jasmine.createSpy('searchOrganizations').and.returnValue(Promise.resolve({ hits: [
                     { id: 'org-1' },
                     { id: 'org-2' }
-                ]));
+                ], total: 13 }));
                 const partyLib = buildPartyAPI(searchConfig, true, null, {
                     searchEngine: {
                         searchOrganizations: searchOrganizations
@@ -204,6 +204,7 @@ describe('Party API', function() {
                         limit: '2',
                         fields: 'tradingName'
                     });
+                    expect(req.searchTotalCount).toBe(13);
                     expect(partyLib.getFilteredPaginationConfig(req)).toBeNull();
                     done();
                 });
@@ -213,9 +214,9 @@ describe('Party API', function() {
                 const searchConfig = Object.assign({}, config, {
                     searchUrl: 'http://search.com'
                 });
-                const searchOrganizations = jasmine.createSpy('searchOrganizations').and.returnValue(Promise.resolve([
+                const searchOrganizations = jasmine.createSpy('searchOrganizations').and.returnValue(Promise.resolve({ hits: [
                     { id: 'org-1' }
-                ]));
+                ] }));
                 const partyLib = buildPartyAPI(searchConfig, true, null, {
                     searchEngine: {
                         searchOrganizations: searchOrganizations
@@ -253,9 +254,9 @@ describe('Party API', function() {
                 const searchConfig = Object.assign({}, config, {
                     searchUrl: 'http://search.com'
                 });
-                const searchOrganizations = jasmine.createSpy('searchOrganizations').and.returnValue(Promise.resolve([
+                const searchOrganizations = jasmine.createSpy('searchOrganizations').and.returnValue(Promise.resolve({ hits: [
                     { id: 'org-1' }
-                ]));
+                ] }));
                 const partyLib = buildPartyAPI(searchConfig, true, null, {
                     searchEngine: {
                         searchOrganizations: searchOrganizations
@@ -289,7 +290,7 @@ describe('Party API', function() {
                 const searchConfig = Object.assign({}, config, {
                     searchUrl: 'http://search.com'
                 });
-                const searchOrganizations = jasmine.createSpy('searchOrganizations').and.returnValue(Promise.resolve([]));
+                const searchOrganizations = jasmine.createSpy('searchOrganizations').and.returnValue(Promise.resolve({ hits: [] }));
                 const partyLib = buildPartyAPI(searchConfig, true, null, {
                     searchEngine: {
                         searchOrganizations: searchOrganizations
