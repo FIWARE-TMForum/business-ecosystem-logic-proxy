@@ -338,10 +338,19 @@ if (config.siop.enabled) {
 
         app.get(config.siop.pollCertPath, certsValidator.checkStatus)
     } else {
-        app.get('/auth/' + config.siop.provider + '/callback', passport.authenticate(config.siop.provider), (req, res) => {
-            console.log('---------> Redirecting to dashboard')
-            res.redirect('/dashboard?token=local');
-        })
+        app.get('/auth/' + config.siop.provider + '/callback',
+            (req, res, next) => {
+                if (req.query.error !== undefined) {
+                    const timedOut = req.query.error === 'access_denied' && req.query.error_description === 'login_timeout';
+                    return res.redirect(timedOut ? '/dashboard?loginError=timeout' : '/dashboard?loginError=failed');
+                }
+                next();
+            },
+            passport.authenticate(config.siop.provider, { failureRedirect: '/' }),
+            (req, res) => {
+                console.log('---------> Redirecting to dashboard')
+                res.redirect('/dashboard?token=local');
+            });
 
         app.get('/auth/' + config.siop.provider + '/request.jwt', (req, res) => {
             res.send(buildRequestJWT(config.siop))
