@@ -251,10 +251,10 @@ describe('Catalog API', function() {
         const previousSearchUrl = config.searchUrl;
         config.searchUrl = 'http://search.com';
 
-        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve([
+        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve({ hits: [
             { id: 'id-1' },
             { id: 'id-2' }
-        ]));
+        ] }));
 
         var catalogApi = getCatalogApi({}, {}, {}, {}, {}, {}, { search: searchMethod });
         var req = {
@@ -280,6 +280,7 @@ describe('Catalog API', function() {
                 id: 'id-1,id-2',
                 limit: '2'
             });
+            expect(req.searchTotalCount).toBeUndefined();
             done();
         });
     });
@@ -288,9 +289,9 @@ describe('Catalog API', function() {
         const previousSearchUrl = config.searchUrl;
         config.searchUrl = 'http://search.com';
 
-        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve([
+        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve({ hits: [
             { id: 'id-1' }
-        ]));
+        ] }));
 
         var catalogApi = getCatalogApi({}, {}, {}, {}, {}, {}, { search: searchMethod });
         var req = {
@@ -331,10 +332,10 @@ describe('Catalog API', function() {
         const previousSearchUrl = config.searchUrl;
         config.searchUrl = 'http://search.com';
 
-        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve([
+        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve({ hits: [
             { id: 'id-1' },
             { id: 'id-2' }
-        ]));
+        ] }));
 
         var catalogApi = getCatalogApi({}, {}, {}, {}, {}, {}, { search: searchMethod });
         var req = {
@@ -372,7 +373,7 @@ describe('Catalog API', function() {
         const previousSearchUrl = config.searchUrl;
         config.searchUrl = 'http://search.com';
 
-        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve([]));
+        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve({ hits: [] }));
 
         var catalogApi = getCatalogApi({}, {}, {}, {}, {}, {}, { search: searchMethod });
         var req = {
@@ -402,9 +403,9 @@ describe('Catalog API', function() {
         const previousSearchUrl = config.searchUrl;
         config.searchUrl = 'http://search.com';
 
-        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve([
+        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve({ hits: [
             { id: 'id-1' }
-        ]));
+        ] }));
 
         var catalogApi = getCatalogApi({}, {}, {}, {}, {}, {}, { search: searchMethod });
         var req = {
@@ -430,10 +431,10 @@ describe('Catalog API', function() {
         const previousSearchUrl = config.searchUrl;
         config.searchUrl = 'http://search.com';
 
-        const searchCatalogMethod = jasmine.createSpy('searchCatalog').and.returnValue(Promise.resolve([
+        const searchCatalogMethod = jasmine.createSpy('searchCatalog').and.returnValue(Promise.resolve({ hits: [
             { id: 'catalog-1' },
             { id: 'catalog-2' }
-        ]));
+        ], total: 9 }));
 
         var catalogApi = getCatalogApi({}, {}, {}, {}, {}, {}, { searchCatalog: searchCatalogMethod });
         var req = {
@@ -463,6 +464,7 @@ describe('Catalog API', function() {
                 id: 'catalog-1,catalog-2',
                 limit: '6'
             });
+            expect(req.searchTotalCount).toBe(9);
             expect(catalogApi.getFilteredPaginationConfig(req)).toBeNull();
             done();
         });
@@ -472,9 +474,9 @@ describe('Catalog API', function() {
         const previousSearchUrl = config.searchUrl;
         config.searchUrl = 'http://search.com';
 
-        const searchCatalogMethod = jasmine.createSpy('searchCatalog').and.returnValue(Promise.resolve([
+        const searchCatalogMethod = jasmine.createSpy('searchCatalog').and.returnValue(Promise.resolve({ hits: [
             { id: 'urn:ngsi-ld:catalog:catalog-1' }
-        ]));
+        ] }));
         const catalogApi = getCatalogApi({}, {}, {}, {}, {}, {}, { searchCatalog: searchCatalogMethod });
         const req = {
             method: 'GET',
@@ -499,7 +501,7 @@ describe('Catalog API', function() {
         const previousSearchUrl = config.searchUrl;
         config.searchUrl = 'http://search.com';
 
-        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve([]));
+        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve({ hits: [] }));
         const catalogApi = getCatalogApi({}, {}, {}, {}, {}, {}, { search: searchMethod });
         const req = {
             method: 'GET',
@@ -524,7 +526,7 @@ describe('Catalog API', function() {
         const previousSearchUrl = config.searchUrl;
         config.searchUrl = 'http://search.com';
 
-        const searchCatalogMethod = jasmine.createSpy('searchCatalog').and.returnValue(Promise.resolve([]));
+        const searchCatalogMethod = jasmine.createSpy('searchCatalog').and.returnValue(Promise.resolve({ hits: [] }));
 
         var catalogApi = getCatalogApi({}, {}, {}, {}, {}, {}, { searchCatalog: searchCatalogMethod });
         var req = {
@@ -607,9 +609,9 @@ describe('Catalog API', function() {
         const previousSearchUrl = config.searchUrl;
         config.searchUrl = 'http://search.com';
 
-        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve([
+        const searchMethod = jasmine.createSpy('search').and.returnValue(Promise.resolve({ hits: [
             { id: 'id-1' }
-        ]));
+        ] }));
 
         const catalogApi = getCatalogApi({}, {}, catalogGetUtils, {}, {}, {}, { search: searchMethod });
 

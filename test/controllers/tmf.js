@@ -615,6 +615,64 @@ describe('TMF Controller', function() {
             tmf.checkPermissions(req, res);
         };
 
+        const testTotalCountHeader = function(searchTotalCount, upstreamHeaders, expectedTotal, done) {
+            const controller = jasmine.createSpyObj('controller', ['checkPermissions']);
+            controller.checkPermissions.and.callFake((req, callback) => {
+                req.searchTotalCount = searchTotalCount;
+                callback(null);
+            });
+
+            const request = jasmine.createSpyObj('request', ['request']);
+            request.request.and.returnValue(Promise.resolve({
+                status: 200,
+                headers: Object.assign({ 'content-type': 'application/json' }, upstreamHeaders),
+                data: []
+            }));
+
+            const tmf = getTmfInstance(request, null, controller, null);
+            const res = jasmine.createSpyObj('res', ['status', 'setHeader', 'json', 'write', 'end']);
+            res.status.and.returnValue(res);
+
+            res.json.and.callFake(() => {
+                const totalHeaders = res.setHeader.calls.allArgs().filter((args) => {
+                    return args[0].toLowerCase() === 'x-total-count';
+                });
+
+                expect(totalHeaders).toEqual(expectedTotal == null ? [] : [['x-total-count', expectedTotal]]);
+                done();
+            });
+
+            tmf.checkPermissions({
+                id: reqId,
+                url: url,
+                apiUrl: reqPath,
+                body: reqBody,
+                hostname: hostname,
+                secure: secure,
+                method: reqMethod,
+                user: { id: userId },
+                headers: {},
+                connection: connection,
+                get: jasmine.createSpy('get')
+            }, res);
+        };
+
+        it('should replace the TMF total with the search engine total', function(done) {
+            testTotalCountHeader(37, { 'X-Total-Count': '12' }, '37', done);
+        });
+
+        it('should send the search engine total when the TMF API sends none', function(done) {
+            testTotalCountHeader(0, {}, '0', done);
+        });
+
+        it('should keep the TMF total when the search engine sent none', function(done) {
+            testTotalCountHeader(undefined, { 'x-total-count': '12' }, '12', done);
+        });
+
+        it('should not add a total when neither the search engine nor the TMF API sent one', function(done) {
+            testTotalCountHeader(undefined, {}, null, done);
+        });
+
         const testAPIPostValidation = function(postValidator, responseCode, expectedPostValidatorCalled, error, done) {
             testPostAction(
                 'executePostValidation',

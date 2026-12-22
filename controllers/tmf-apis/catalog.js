@@ -2737,7 +2737,7 @@ const catalog = (function() {
         const query = req.query || {}
 
         const rewriteSearchQuery = (resourcePath, result) => {
-            const ids = result.map((hit) => {
+            const ids = result.hits.map((hit) => {
                 return hit.id
             })
             // Use native ID filtering. When there are no matches, use a valid URN that
@@ -2757,6 +2757,8 @@ const catalog = (function() {
             }
 
             req.apiUrl = newUrl
+            // The TMF count only covers the ids of this page, the engine knows the real total
+            req.searchTotalCount = result.total
 
             // TODO: Check how to avoid the call if the result is 0
             callback(null)

@@ -217,10 +217,29 @@ function tmf() {
 		return options
 	}
 
+	// When the query was rewritten from search engine results, the TMF API only counts
+	// the ids of the requested page. Use the engine total instead, if it sent one.
+	const getResponseHeaders = function(req, response) {
+		const headers = response.headers
+
+		if (req.searchTotalCount == null || headers == null) {
+			return headers
+		}
+
+		Object.keys(headers).forEach((header) => {
+			if (header.toLowerCase() === 'x-total-count') {
+				delete headers[header]
+			}
+		})
+
+		headers['x-total-count'] = String(req.searchTotalCount)
+		return headers
+	}
+
 	const buildResult = function(req, response) {
 		const result = {
 			status: response.status,
-			headers: response.headers,
+			headers: getResponseHeaders(req, response),
 			hostname: req.hostname,
 			secure: req.secure,
 			body: response.data,
