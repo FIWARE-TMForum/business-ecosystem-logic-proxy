@@ -3139,9 +3139,23 @@ describe('Catalog API', function() {
         testCreateCatalog(true, isOwnerTrue, { name: catalogName }, null, 400, CATALOG_INVALID_CHARS, false, done);
     });
 
-    it("should not allow to create catalog with ' character in name", function(done) {
-        var catalogName = "catalog'test";
-        testCreateCatalog(true, isOwnerTrue, { name: catalogName }, null, 400, CATALOG_INVALID_CHARS, false, done);
+    ["O'Brien's Catalogue", "'Tis the Season", "Union Bakers'"].forEach((name) => {
+        it(`should allow creating a catalog named ${name}`, function(done) {
+            const catalogRequest = { query: '?name=' + encodeURIComponent(name), status: 200, body: [] };
+            testCreateCatalog(true, isOwnerTrue, { name }, catalogRequest, null, null, true, done);
+        });
+    });
+
+    it('should reject a duplicate catalog name containing apostrophes', function(done) {
+        const name = "O'Brien's Catalogue";
+        const catalogRequest = { query: '?name=' + encodeURIComponent(name), status: 200, body: [{ id: '8', name }] };
+        testCreateCatalog(true, isOwnerTrue, { name }, catalogRequest, 409, CATALOG_EXISTS, false, done);
+    });
+
+    ["'", "'Express'", " 'Express' "].forEach((name) => {
+        it(`should reject unsupported apostrophes in catalog name ${name}`, function(done) {
+            testCreateCatalog(true, isOwnerTrue, { name }, null, 400, CATALOG_INVALID_CHARS, false, done);
+        });
     });
 
     it('should not allow to create catalog with multiple invalid characters in name', function(done) {
@@ -5460,6 +5474,21 @@ describe('Catalog API', function() {
         };
 
         testUpdateCatalog(catalogBody, offeringsInfo, null, null, done);
+    });
+
+    it('should check the full name when renaming a catalog to a name with an apostrophe', function(done) {
+        const name = "Nathan's Bakery";
+        const lookup = nock(SERVER).get('/api/catalog').query({ name }).reply(200, []);
+        testUpdateCatalog(JSON.stringify({ name }), null, null, null, function() {
+            expect(lookup.isDone()).toBe(true);
+            done();
+        });
+    });
+
+    it('should reject renaming a catalog to a taken name with an apostrophe', function(done) {
+        const name = "Nathan's Bakery";
+        nock(SERVER).get('/api/catalog').query({ name }).reply(200, [{ id: '8', name }]);
+        testUpdateCatalog(JSON.stringify({ name }), null, 409, CATALOG_EXISTS, done);
     });
 
     it('should not allow to update a catalog if the name validator fails', function(done) {
