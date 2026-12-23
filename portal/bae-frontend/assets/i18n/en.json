@@ -129,6 +129,8 @@
   },
   "europeTrademark": "Distributed Open Marketplace for Europe (DOME) Project has received funding from European Union’s Digital Europe Programme under the Grant Agreement No 101084071.",
   "DASHBOARD": {
+    "_login_timeout": "Your login has expired. Please try again.",
+    "_login_failed": "We couldn't sign you in. Please try again.",
     "whatsdome": {
       "_title": "What is DOME Marketplace?",
       "_desc": "DOME is the European marketplace that provides a unified environment where trust, compliance, and interoperability form the foundation of how digital services are published, compared, and used across Europe.",
